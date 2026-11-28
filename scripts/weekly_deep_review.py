@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from xiaocao.live import flywheel  # noqa: E402
-from xiaocao.research import protocols, weekly_evidence, eod_feedback  # noqa: E402
+from xiaocao.research import protocols, weekly_evidence, eod_feedback, strategy_followup  # noqa: E402
 from xiaocao.kol import trading_decision  # noqa: E402
 from xiaocao.kol.publication import canonical_sha256  # noqa: E402
 from xiaocao.live import kol_policy  # noqa: E402
@@ -1260,6 +1260,8 @@ def build_plan(*, as_of: dt.date | None = None, output: Path | None = None) -> d
         "data_evidence_review": data_review,
         "eod_feedback_responses": [],
         "entry_cycle_responses": {},
+        **({"strategy_followup_responses": {"input_manifest_sha256": data_review["input_manifest"]["sha256"]}}
+           if as_of.isoformat() >= strategy_followup.START else {}),
         "pre_existing_dirty": pre_dirty,
         "flywheel": fw,
         "sweep": sweep,
@@ -1391,7 +1393,7 @@ def _render_execution_repair_watch(plan: dict) -> list[str]:
 
 
 def _render_report(plan: dict, *, mode: str, validation: list[str], created_issues: list[str],
-                   staged_files: list[str], blocked_dirty: list[str]) -> str:
+                   staged_files: list[str], blocked_dirty: list[str], strategy_state: dict | None = None) -> str:
     fw = plan.get("flywheel", {})
     knowledge = fw.get("knowledge", {})
     strategy = fw.get("strategy_flywheel", {})
@@ -1422,6 +1424,12 @@ def _render_report(plan: dict, *, mode: str, validation: list[str], created_issu
         plan.get("data_evidence_review") or {},
         include_exploration_proposals=not bool(plan.get("kol_system_review", {}).get("experiment_slots")),
     )]
+    lines.extend(strategy_followup.render(strategy_state))
+    for name, title in weekly_evidence.DAY_PAIR_STUDIES.items():
+        response = plan.get("entry_cycle_responses", {}).get(name)
+        if response:
+            lines.append(f"- {title}本周处置 {response['disposition']}。{response['reason']} "
+                         f"负责人 {response['owner']}，下次复核 {response['next_review']}。")
     lines += [
         "",
         "## 需要你看/确认的事项",
@@ -1549,7 +1557,8 @@ def _entry_cycle_responses(plan: dict) -> dict:
 
 
 def _append_ledger(plan: dict, *, mode: str, report_path: str, validation: list[str],
-                   files_changed: list[str], created_issues: list[str]) -> None:
+                   files_changed: list[str], created_issues: list[str], day_pair_follow_up: dict | None = None,
+                   strategy_state: dict | None = None) -> None:
     CHANGE_LEDGER.parent.mkdir(parents=True, exist_ok=True)
     evidence = [p["evidence_bundle"] for p in plan.get("proposals", [])]
     evidence.extend(c.get("evidence_bundle") for c in plan.get("auto_apply_candidates", [])
@@ -1573,6 +1582,10 @@ def _append_ledger(plan: dict, *, mode: str, report_path: str, validation: list[
                                "current_blockers": study["current_blockers"]}
                         for name, study in forward["studies"].items()},
         }
+    if strategy_state is not None:
+        rec["strategy_followup"] = strategy_state
+    if day_pair_follow_up is not None:
+        rec["day_pair_follow_up"] = day_pair_follow_up
     kol_state = _kol_review_state(plan)
     if kol_state is not None:
         rec["kol_review_state"] = kol_state
@@ -1639,6 +1652,8 @@ def finalize_plan(*, plan_path: Path, mode: str | None, validation: list[str],
         if snapshot_errors:
             raise SystemExit("weekly frozen input snapshot validation failed: " + "; ".join(snapshot_errors))
     _entry_cycle_responses(plan)
+    day_pair_follow_up = weekly_evidence.day_pair_follow_up(plan)
+    strategy_state = strategy_followup.weekly_state(plan)
     _kol_review_state(plan)  # Validate rollback/slot limit before any report or ledger writes.
     eod_feedback.weekly_response_state(plan)
     extra_candidates = _load_auto_apply_candidates(auto_apply_candidate_paths)
@@ -1686,11 +1701,11 @@ def finalize_plan(*, plan_path: Path, mode: str | None, validation: list[str],
     report.write_text(_render_report(plan, mode=mode, validation=validation,
                                      created_issues=created_issues,
                                      staged_files=files_changed,
-                                     blocked_dirty=blocked_dirty),
+                                     blocked_dirty=blocked_dirty, strategy_state=strategy_state),
                       encoding="utf-8")
     _append_ledger(plan, mode=mode, report_path=str(report.relative_to(ROOT)),
                    validation=validation, files_changed=files_changed,
-                   created_issues=created_issues)
+                   created_issues=created_issues, day_pair_follow_up=day_pair_follow_up, strategy_state=strategy_state)
     sha = _stage_and_commit(plan=plan, mode=mode, validation=validation, report_path=report,
                             created_issues=created_issues, allow_commit=allow_commit)
     return {

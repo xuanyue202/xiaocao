@@ -78,12 +78,17 @@ def enable(state, stamp):
 
 
 def load_assignment(state, day):
-    from .book_b_live_morning import read_durable_live_plan_intent
-
     path = root(state) / "assignments" / (day + ".json")
     if not path.exists():
         return None
-    doc = json.loads(path.read_bytes())
+    return parse_assignment(path.read_bytes(), day)
+
+
+def parse_assignment(raw, day):
+    """Validate the same allocation against either the original or weekly-frozen bytes."""
+    from .book_b_live_morning import read_durable_live_plan_intent
+
+    doc = json.loads(raw)
     if (
         doc["sha256"] != digest({k: v for k, v in doc.items() if k != "sha256"})
         or doc["day"] != day

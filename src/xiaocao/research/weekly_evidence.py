@@ -24,10 +24,15 @@ from xiaocao.research.weekly_production_adapter import (
 )
 
 DAY_PAIR = 'output/research/entry_clock_forward/day_limit_pair/'
+SPLIT_PILOT = 'output/live/book_b_live_execution/entry_clock_pilot/'
+# Both studies were registered together on this date under Contract §4a.
+DAY_PAIR_REGISTERED = dt.date(2026, 11, 28)
+DAY_PAIR_STUDIES = {"app_split": "APP 原单拆出 100 股", "relay_walkdown": "封板顺延对现金"}
 FORWARD_REVIEWS = 'output/research/entry_clock_forward/reviews/*.json'
 
 OPTIONS = ('baseline_no_kol', 'current_bounded', 'kol_challenger')
 PATTERNS = (
+    SPLIT_PILOT + "authorization.json", SPLIT_PILOT + "assignments/*.json", SPLIT_PILOT + "pause",
     DAY_PAIR + "registration.json", DAY_PAIR + "*.close.json", DAY_PAIR + "*.morning.json",
     DAY_PAIR + "split_evidence/*.json", DAY_PAIR + "*.relay-decision.json", DAY_PAIR + "*.relay-entry.json",
     "output/research/entry_clock_forward/pool_observations/*/0932.json",
@@ -36,6 +41,9 @@ PATTERNS = (
     'kronos_screen/HYPOTHESES.jsonl',
     'reference/experience/xiaocao_hypotheses.jsonl',
     'reference/experience/research_protocols.yaml',
+    'docs/research/2026-11-29-batch-and-entry-followup.md',
+    'output/research/relay_walkdown_20261128/books.json',
+    'output/research/return_review_20261128/second_look.json',
     'reference/experience/distill_action_log.jsonl',
     'output/research/runs/*/manifest.json',
     'output/research/runs/*/trades.jsonl',
@@ -50,6 +58,8 @@ PATTERNS = (
     'output/live/paper_holdings_snapshots.jsonl', 'output/live/signal_snapshots.jsonl',
     'output/live/pnl_decompose.csv',
     'output/live/posture_calibration.jsonl', 'output/live/exit_calibration.jsonl',
+    'output/live/book_b_live_execution/plan_intents/*.json', 'output/live/book_b_live_execution/events.jsonl',
+    'output/live/book_b_live_execution/book_b_ownership_evidence.jsonl',
     'output/live/book_b_live_execution/capital_flows.jsonl',
     'output/live/book_b_live_execution/accounting_reports/*.json',
 )
@@ -879,7 +889,8 @@ def observe_day_pair(contents, as_of):
             count += last["effects"]["0931/normal"]["entry"]["status"] in ("model_buy", "expired_unfilled", "insufficient_cash")
         if not last:
             return {"status":"registered" if _forward_current(contents,start,as_of) else "invalid",
-                    "registered_at":registration["registered_at"],"reason":"no_natural_close_through_review_date"}
+                    "registered_at":registration["registered_at"],"source_sha256":_hash(reg),
+                    "reason":"no_natural_close_through_review_date"}
         current = _forward_current(contents, last["day"], as_of)
         diff = {}
         for cost in ("normal","stress"):
@@ -892,9 +903,20 @@ def observe_day_pair(contents, as_of):
                 source=v["source_sha256"]
                 raw=contents[DAY_PAIR+"split_evidence/"+source+".json"]
                 if _hash(raw)!=source:raise ValueError("split_source_changed")
-                verify(json.loads(raw),v["actual"],day)
+                packet = json.loads(raw)
+                verify(packet,v["actual"],day)
+                if packet["assignment"]["sha256"] != v["assignment"]:
+                    raise ValueError("split_assignment_mismatch")
                 trials[day]={k:v[k] for k in ("child_id","actual","entry_saving_yuan","estimated_entry_saving_yuan","net_difference_yuan")}
-                for cost,entry in v["entries"].items():
+                trials[day]["assignment"] = v["assignment"]
+                trials[day]["shadow_entries"] = {}
+                for cost in ("normal", "stress"):
+                    entry = v["entries"].get(cost) or {}
+                    trials[day]["shadow_entries"][cost] = entry.get("status") or "missing"
+                    if entry.get("status") not in {"model_buy", "expired_unfilled", "insufficient_cash"}:
+                        if (v["entry_saving_yuan"].get(cost) is not None or v["net_difference_yuan"].get(cost) is not None):
+                            raise ValueError("split_shadow_gap_with_outcome")
+                        continue
                     actual=v["actual"]
                     fee=actual.get("buy_actual_fee")
                     saving=round(entry["basis"]/100-actual["buy_gross"]-fee,2) if (entry["status"]=="model_buy"
@@ -904,7 +926,7 @@ def observe_day_pair(contents, as_of):
                     diff_net=round(pnl-account["realized"]/100,2) if pnl is not None and not account["lots"] and entry["status"]!="gap" else None
                     if saving!=v["entry_saving_yuan"][cost] or diff_net!=v["net_difference_yuan"][cost]:raise ValueError("split_difference_mismatch")
             except (KeyError,ValueError,TypeError) as exc:
-                trials[day]=dict(child_id=v.get("child_id"),actual={"status":"gap","reason":str(exc)},
+                trials[day]=dict(child_id=v.get("child_id"),assignment=v.get("assignment"),actual={"status":"gap","reason":str(exc)},
                                  entry_saving_yuan=None,estimated_entry_saving_yuan=None,net_difference_yuan=None)
         walk=last.get("relay_walkdown") or {}
         return {"status":"observed", "day":last["day"], "source_sha256":previous,
@@ -914,8 +936,135 @@ def observe_day_pair(contents, as_of):
                                  "net_yuan":walk.get("net_yuan") if current and not walk.get("gaps") else None},
                 "split_risk":last.get("split_risk"),
                 "split_trials":trials}
-    except (TypeError, ValueError, KeyError) as exc:
+    except (AttributeError, TypeError, ValueError, KeyError) as exc:
         return {"status":"invalid","reason":str(exc)}
+
+
+def _split_review_gaps(trial):
+    actual = trial["actual"]
+    gaps = []
+    status = actual["status"]
+    if status == "closed":
+        if actual.get("bought", 0) and any(actual.get(k) is None for k in
+                                           ("buy_actual_fee", "sell_actual_fee", "actual_realized_net")):
+            gaps.append("settled_quantity_actual_fees_or_net_missing")
+    elif status != "no_submit":
+        gaps.append(status + ":" + str(actual.get("reason") or "actual_order_or_lot_unsettled"))
+    for cost in ("normal", "stress"):
+        entry = (trial.get("shadow_entries") or {}).get(cost)
+        if entry not in {"model_buy", "expired_unfilled", "insufficient_cash"}:
+            gaps.append(f"0931/{cost}:{entry or 'missing'}")
+        elif (trial.get("net_difference_yuan") or {}).get(cost) is None:
+            gaps.append(f"0931/{cost}:paired_net_unsettled")
+    return gaps
+
+
+def _split_weekly_inventory(contents, view, as_of):
+    from xiaocao.live.entry_clock_pilot import AUTH, parse_assignment
+    split = view.get("split_trials", {})
+    rights = SPLIT_PILOT + "authorization.json"
+    gaps = {}
+    try:
+        authorization = json.loads(contents[rights])
+        if (authorization["scope"] != AUTH
+                or _proof_time(authorization["enabled_at"]).astimezone(ZoneInfo("Asia/Shanghai")).date() > as_of):
+            raise ValueError("authorization_scope_or_time")
+    except (ValueError, KeyError, TypeError) as exc:
+        gaps["authorization"] = [str(exc)]
+    dated = {}
+    verified = []
+    for path, raw in contents.items():
+        if not path.startswith(SPLIT_PILOT + "assignments/"):
+            continue
+        day = Path(path).stem
+        if day > as_of.isoformat():
+            continue
+        dated[day] = _hash(raw)
+        try:
+            doc, _, _ = parse_assignment(raw, day)
+            stamp = _proof_time(doc["sealed_at"]).astimezone(ZoneInfo("Asia/Shanghai"))
+            if stamp.date().isoformat() != day or stamp.strftime("%H%M") >= "0931":
+                raise ValueError("assignment_original_invalid")
+            verified.append(day)
+            if doc["sha256"] != split.get(day, {}).get("assignment"):
+                raise ValueError("assignment_missing_from_close_or_mismatched")
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            gaps[day] = [str(exc)]
+    for day, trial in split.items():
+        reasons = _split_review_gaps(trial)
+        if day not in dated:
+            reasons.append("assignment_original_missing")
+        if reasons:
+            gaps.setdefault(day, []).extend(reasons)
+    risk = view.get("split_risk")
+    risk = risk if isinstance(risk, dict) else {}
+    drawdown = risk.get("max_drawdown_yuan")
+    known_drawdown = type(drawdown) in (int, float) and math.isfinite(drawdown) and drawdown >= 0
+    marked = all(type(risk.get(k)) in (int, float) and math.isfinite(risk[k])
+                 for k in ("peak_yuan", "nav_yuan"))
+    if view["status"] == "observed" and (not known_drawdown or type(risk.get("paused")) is not bool
+                                         or risk.get("budget_yuan") != AUTH["drawdown_budget_yuan"] or not marked):
+        gaps["risk"] = ["invalid_or_missing_frozen_risk"]
+    pause = contents.get(SPLIT_PILOT + "pause")
+    stop = (pause is not None or risk.get("paused") is True or max(len(dated), len(split)) >= AUTH["maximum_assignments"]
+            or known_drawdown and drawdown >= AUTH["drawdown_budget_yuan"])
+    return {"assignment_files": dated, "verified_assignment_days": sorted(verified), "coverage_gaps": gaps,
+            "pause_marker_sha256": _hash(pause) if pause is not None else None, "stop": stop}
+
+
+def day_pair_follow_up(plan):
+    """Rebuild required weekly responses from the saved evidence, before any writes."""
+    as_of = dt.date.fromisoformat(plan["date"])
+    if as_of < DAY_PAIR_REGISTERED:
+        return None
+    evidence = plan.get("data_evidence_review", {})
+    manifest = evidence.get("input_manifest", {})
+    if not manifest.get("sha256") or evidence.get("as_of") != plan["date"]:
+        raise ValueError("weekly day-pair requires its dated frozen inventory")
+    prefix = "output/research/entry_clock_forward/"
+    contents = {item["path"]: Path(item["snapshot_path"]).read_bytes()
+                for item in manifest["files"] if item.get("snapshot_path")
+                and item["path"].startswith((DAY_PAIR, SPLIT_PILOT, prefix + "closed_sessions/", prefix + "pool_observations/"))}
+    view = observe_day_pair(contents, as_of)
+    if evidence.get("day_limit_pair") != view:
+        raise ValueError("weekly day-pair observation differs from frozen originals")
+    # The manifest binds omissions and corrupt or missing receipts as well as positive observations.
+    digest = view.get("source_sha256") if view["status"] in {"observed", "registered"} else manifest["sha256"]
+    split = view.get("split_trials", {})
+    inventory = _split_weekly_inventory(contents, view, as_of)
+    stale = view["status"] not in {"registered", "observed"} or view.get("current") is False
+    replies = plan.get("entry_cycle_responses") or {}
+    responses = {}
+    for name in DAY_PAIR_STUDIES:
+        allowed = {"continue_shadow", "reconcile_evidence", "retire"}
+        if name == "app_split":
+            allowed.add("hold_pilot")
+            gap = view.get("historical_gaps") or inventory["coverage_gaps"]
+        else:
+            walk = view.get("relay_walkdown") or {}
+            gap = walk.get("gaps") or view["status"] == "observed" and not walk.get("net_yuan")
+        if stale or gap:
+            allowed.discard("continue_shadow")
+        if name == "app_split" and inventory["stop"]:
+            allowed = {"hold_pilot", "retire"}
+        item = replies.get(name) or {}
+        if (item.get("disposition") not in allowed or item.get("source_sha256") != digest
+                or not all(isinstance(item.get(k), str) and item[k].strip()
+                           for k in ("reason", "owner", "next_review"))):
+            raise ValueError(f"weekly {name} requires {sorted(allowed)}, reason, owner, next_review and source_sha256={digest}")
+        if dt.date.fromisoformat(item["next_review"]) <= as_of:
+            raise ValueError(f"weekly {name} requires a future next_review date")
+        responses[name] = item
+    return {"status": view["status"], "through": view.get("day"), "current": view.get("current"),
+            "source_sha256": digest, "historical_gaps": view.get("historical_gaps"),
+            "input_manifest_sha256": manifest["sha256"], "split_inventory": inventory,
+            "walkdown_gaps": (view.get("relay_walkdown") or {}).get("gaps"), "split_risk": view.get("split_risk"),
+            "observed_assignments": (len(inventory["verified_assignment_days"])
+                                     if len(inventory["verified_assignment_days"]) == len(inventory["assignment_files"])
+                                     and (inventory["assignment_files"] or view["status"] == "observed"
+                                          and not inventory["coverage_gaps"]) else None),
+            "assignments_in_close": len(split) if view["status"] == "observed" else None,
+            "responses": responses}
 
 
 def observe_entry_cycle(contents, as_of):

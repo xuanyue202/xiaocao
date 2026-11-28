@@ -321,3 +321,169 @@ def test_separate_actual_child_savings_and_late_fee_proof(tmp_path, monkeypatch)
     assert later[DAY]["net_difference_yuan"]["normal"] == round(
         120 - later[DAY]["arms"]["normal"]["realized"] / 100, 2
     )
+
+
+def freeze_split_source(folder, name, raw):
+    path = folder / pair.sha(raw)
+    path.write_bytes(raw)
+    return {"path": name, "snapshot_path": str(path)}
+
+
+def frozen_rights(folder):
+    from xiaocao.research.weekly_evidence import SPLIT_PILOT
+    raw = pair.encode({"enabled_at": REG["registered_at"], "scope": pair.pilot.AUTH})
+    return freeze_split_source(folder, SPLIT_PILOT + "authorization.json", raw)
+
+
+def test_weekly_day_pair_rebuilds_evidence_and_requires_both_dispositions(tmp_path):
+    from xiaocao.research.weekly_evidence import day_pair_follow_up
+
+    assert day_pair_follow_up({"date": CLOSED}) is None
+    stamp = dt.date(2026, 11, 29)
+    raw = pair.encode(REG)
+    digest = pair.sha(raw)
+    registered = tmp_path / digest
+    registered.write_bytes(raw)
+    source = DAY_PAIR + "registration.json"
+    view = observe_day_pair({source: raw}, stamp)
+    response = dict(disposition="continue_shadow", source_sha256=digest, owner="weekly research",
+                    reason="await first session", next_review="2026-12-04")
+    plan = {
+        "date": stamp.isoformat(),
+        "data_evidence_review": {"as_of": stamp.isoformat(), "day_limit_pair": view,
+                                 "input_manifest": {"sha256": "f" * 64,
+                                                    "files": [frozen_rights(tmp_path), {"path": source, "snapshot_path": str(registered)}]}},
+        "entry_cycle_responses": {"app_split": response},
+    }
+    with pytest.raises(ValueError, match="relay_walkdown"):
+        day_pair_follow_up(plan)
+    relay = dict(response)
+    plan["entry_cycle_responses"]["relay_walkdown"] = relay
+    state = day_pair_follow_up(plan)
+    assert state["status"] == "registered" and state["observed_assignments"] is None
+    relay["source_sha256"] = "1" * 64
+    with pytest.raises(ValueError, match="source_sha256"):
+        day_pair_follow_up(plan)
+    relay.update(response, next_review=plan["date"])
+    with pytest.raises(ValueError, match="future"):
+        day_pair_follow_up(plan)
+    relay.update(response)
+    plan["data_evidence_review"]["day_limit_pair"] = {"status": "not_observed"}
+    with pytest.raises(ValueError, match="frozen originals"):
+        day_pair_follow_up(plan)
+    plan["data_evidence_review"]["input_manifest"]["files"] = []
+    for item in (response, relay):
+        item.update(disposition="reconcile_evidence", source_sha256="f" * 64)
+    assert day_pair_follow_up(plan)["status"] == "not_observed"
+    relay["disposition"] = "refer_bounded_pilot"
+    with pytest.raises(ValueError, match="relay_walkdown"):
+        day_pair_follow_up(plan)
+
+
+@pytest.mark.parametrize("assigned,reported,paused,stop", [
+    (9, 9, False, False), (10, 9, False, True), (1, 1, True, True)])
+def test_weekly_split_stops_without_stopping_independent_walkdown(tmp_path, monkeypatch, assigned, reported, paused, stop):
+    from xiaocao.research import weekly_evidence as weekly
+
+    start = dt.date.fromisoformat(DAY)
+    dates = [(start + dt.timedelta(days=i)).isoformat() for i in range(14)
+             if (start + dt.timedelta(days=i)).weekday() < 5]
+    asof = dates[-1]
+    files = [frozen_rights(tmp_path)]
+    trials = {}
+    from tests.test_entry_clock_app_pilot import ordinary
+    from dataclasses import replace
+    for d in [*dates[:assigned], "2026-12-14"]:
+        start_at = pair.at(d, "0926")
+        original = replace(ordinary(), trade_date=d, plan_id=f"book-b:{d}:000001.XSHE:BUY",
+                           created_at=start_at, recovery_deadline=start_at+dt.timedelta(minutes=9))
+        early = replace(original, shares=original.shares-100)
+        doc = {"day": d, "sealed_at": d + "T09:26:10+08:00", "scope": pair.pilot.AUTH,
+               "paired_cash_yuan": 3000, "child_id": early.plan_id + pair.pilot.TAG,
+               "original": pair.pilot.capsule(original), "early": pair.pilot.capsule(early)}
+        doc["sha256"] = pair.sha(pair.encode(doc))
+        files.append(freeze_split_source(tmp_path, weekly.SPLIT_PILOT + "assignments/" + d + ".json", pair.encode(doc)))
+        if d in dates[:reported]:
+            trials[d] = {"actual": {"status": "no_submit"}, "assignment": doc["sha256"],
+                         "shadow_entries": {"normal": "expired_unfilled", "stress": "expired_unfilled"},
+                         "net_difference_yuan": {"normal": 0, "stress": 0}}
+    view = {"status": "observed", "day": dates[reported-1], "source_sha256": "a" * 64, "current": True,
+            "split_risk": {"paused": paused, "max_drawdown_yuan": 0, "peak_yuan": 3000,
+                           "nav_yuan": 3000, "budget_yuan": 286.09}, "historical_gaps": [],
+            "split_trials": trials, "relay_walkdown": {"gaps": [], "net_yuan": {"normal": 0, "stress": 0}}}
+    monkeypatch.setattr(weekly, "observe_day_pair", lambda *_: view)
+    reply = dict(disposition="continue_shadow", source_sha256=view["source_sha256"],
+                 owner="weekly research", reason="audit eligible and skipped opportunities", next_review="2026-12-18")
+    plan = {"date": asof, "data_evidence_review": {"as_of": asof, "day_limit_pair": view,
+                                                   "input_manifest": {"sha256": "f"*64, "files": files}},
+            "entry_cycle_responses": {"app_split": dict(reply), "relay_walkdown": dict(reply)}}
+    if stop:
+        with pytest.raises(ValueError, match="app_split"):
+            weekly.day_pair_follow_up(plan)
+        plan["entry_cycle_responses"]["app_split"]["disposition"] = "hold_pilot"
+    state = weekly.day_pair_follow_up(plan)
+    assert state["observed_assignments"] == assigned and state["assignments_in_close"] == reported
+    if assigned > reported:
+        assert dates[reported] in state["split_inventory"]["coverage_gaps"]
+    assert state["responses"]["relay_walkdown"]["disposition"] == "continue_shadow"
+    if not stop:
+        view["split_risk"]["max_drawdown_yuan"] = None
+        with pytest.raises(ValueError, match="app_split"):
+            weekly.day_pair_follow_up(plan)
+        plan["entry_cycle_responses"]["app_split"]["disposition"] = "reconcile_evidence"
+        assert weekly.day_pair_follow_up(plan)["split_inventory"]["coverage_gaps"]["risk"]
+        files.append(freeze_split_source(tmp_path, weekly.SPLIT_PILOT + "pause", b"manual hold"))
+        with pytest.raises(ValueError, match="app_split"):
+            weekly.day_pair_follow_up(plan)
+        plan["entry_cycle_responses"]["app_split"]["disposition"] = "hold_pilot"
+    view["relay_walkdown"]["gaps"] = [DAY]
+    with pytest.raises(ValueError, match="relay_walkdown"):
+        weekly.day_pair_follow_up(plan)
+
+
+@pytest.mark.parametrize("actual,shadow,net,expected", [
+    ({"status":"closed","bought":100,"sold":100,"sell_actual_fee":None,"buy_actual_fee":1,"actual_realized_net":None},
+     "model_buy", None, "settled_quantity_actual_fees_or_net_missing"),
+    ({"status":"no_submit"}, "gap", None, "0931/normal:gap"),
+    ({"status":"no_submit"}, None, None, "0931/normal:missing"),
+    ({"status":"open_or_reconciling"}, "expired_unfilled", None, "open_or_reconciling"),
+    ({"status":"no_submit"}, "model_buy", None, "paired_net_unsettled"),
+    ({"status":"no_submit"}, "expired_unfilled", 0, None),
+    ({"status":"closed","bought":0,"sold":0}, "expired_unfilled", 0, None),
+    ({"status":"closed","bought":100,"sold":100,"sell_actual_fee":1,"buy_actual_fee":1,"actual_realized_net":6},
+     "model_buy", 1, None),
+])
+def test_split_review_retains_real_fees_unsettled_lots_and_shadow_gaps(actual, shadow, net, expected):
+    from xiaocao.research.weekly_evidence import _split_review_gaps
+    trial = {"actual":actual, "shadow_entries":{c:shadow for c in pair.COSTS},
+             "net_difference_yuan":{c:net for c in pair.COSTS}}
+    reasons = _split_review_gaps(trial)
+    if expected:
+        assert any(expected in reason for reason in reasons)
+    else:
+        assert reasons == []
+
+
+def test_legacy_sale_quotes_do_not_change_forward_cash_or_create_orders(tmp_path, monkeypatch):
+    root = tmp_path / "day_limit_pair"
+    root.mkdir()
+    quotes = []
+
+    def closing_tape(client, code, day):
+        quotes.append(code)
+        if code == "300829.XSHE":
+            raise ValueError("unavailable_close")
+        return {"1500": {"trade": 20.5, "vol": 100_000}}
+
+    monkeypatch.setattr(pair, "source_points", closing_tape)
+    monkeypatch.setattr(pair, "close_guard", lambda *args: {"down": 18, "bid_shares": 10000})
+    morning = {"day": DAY, "status": "no_candidate"}
+    result = pair.close_session(root, tmp_path, DAY, [DAY], REG, morning, None)
+    assert sorted(quotes) == ["300829.XSHE", "603960.XSHG"]
+    historical = result["historical_20261127"]["quote_evidence"]
+    assert historical["source_errors"] == {"300829.XSHE": "unavailable_close"}
+    assert historical["close"]["603960.XSHG"]["vol"] == 100_000
+    assert result["observed_points"] == {} and result["session_gaps"] == []
+    assert all(net == 0 for net in result["net_yuan"].values())
+    assert all(not account["lots"] for account in result["accounts"].values())
+    assert result["original_app_readback"] is None and not result["split_trials"]

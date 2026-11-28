@@ -18,6 +18,7 @@ from xiaocao.live.book_b_live_morning import (
 from xiaocao.live import entry_clock_pilot as pilot
 from xiaocao.live.morning_bundle import inspect_bundle, snapshot_rows
 from xiaocao.live.trading_execution import ExecutionStore
+from xiaocao.research import strategy_followup
 from xiaocao.research.entry_clock import COSTS, cash_effect, enter, new_accounts, settle
 from xiaocao.utils.atomic_files import atomic_write
 
@@ -748,6 +749,29 @@ def close_session(root, live, day, sessions, registration, morning, client):
             for n, a in accounts.items()
         },
     )
+    if day >= "2026-11-30":
+        historical_prior = (prior or {}).get("historical_20261127")
+        held_over = strategy_followup.historical_targets(historical_prior, day)
+        old_closes, old_guards, quote_gaps = {}, {}, {}
+        for code in sorted(held_over):
+            try:
+                marks = points.get(code)
+                if marks is None:
+                    marks = source_points(client, code, day)
+                if "1500" in marks:
+                    old_closes[code] = marks["1500"]
+                guard = guards.get(code) or close_guard(client, code, day)
+                if guard:
+                    old_guards[code] = guard
+            except Exception as exc:
+                quote_gaps[code] = gap(exc)["reason"]
+        historical = strategy_followup.historical_observation(
+            historical_prior, day, old_closes, old_guards, missing
+        )
+        historical["quote_evidence"] = {
+            "close": old_closes, "guard": old_guards, "source_errors": quote_gaps
+        }
+        result["historical_20261127"] = historical
     result["receipt_sha256"] = sha(encode(result))
     return result
 
