@@ -11,6 +11,7 @@ import datetime as dt
 import hashlib
 import json
 import math
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,8 @@ RISK_REVIEWS = 'output/research/entry_clock_forward/risk_reviews/*.json'
 PAUSE_OBSERVATIONS = 'output/research/pause_opportunities/'
 CARRY_OBSERVATIONS = 'output/research/pause_opportunities_carry/'
 HOLD_OBSERVATIONS = 'output/research/entry_clock_forward/hold_exit/'
+MORNING_CODES = Path('output/live/morning_sources/normalized')
+PEER_SOURCES = ('pool:dixi', 'pool:jieli', 'pool:qibao', 'sort:38')
 
 RISK_SOURCE_PATTERNS = (
     PAUSE_OBSERVATIONS + 'registration.json', PAUSE_OBSERVATIONS + 'days/*.json',
@@ -123,9 +126,86 @@ def _rows(data: bytes, path: str) -> list[dict]:
     return rows
 
 
+def _peer_source_paths(root: Path, as_of: dt.date):
+    """Freeze this week's morning originals and a bounded lookback for its prior session."""
+    if as_of < dt.date(2026, 11, 30):
+        return
+    live = Path('output/live')
+
+    def local(relative, pointer=None):
+        # A copied checkout may retain an absolute producer path. Only its exact
+        # expected repo-relative suffix identifies a local file; never follow it.
+        if pointer is not None:
+            if not isinstance(pointer, str):
+                return None
+            ref = Path(pointer)
+            if '..' in ref.parts or (ref.parts[-len(relative.parts):] != relative.parts
+                                    if ref.is_absolute() else ref != relative):
+                return None
+        path = root / relative
+        try:
+            if path.resolve() == root.resolve() / relative and path.is_file():
+                return path
+        except (OSError, RuntimeError):
+            pass
+        return None
+
+    def obj(path):
+        try:
+            value = json.loads(path.read_bytes())
+        except (OSError, ValueError):
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    monday = as_of - dt.timedelta(days=as_of.weekday())
+    days = [(monday + dt.timedelta(days=i)).isoformat() for i in range(as_of.weekday() + 1)]
+    prior = [(monday - dt.timedelta(days=i)).isoformat() for i in range(1, 15)]
+    calendar = local(live / 'book_t_v2_trading_calendar.json')
+    if calendar:
+        coverage = obj(calendar)
+        dates = coverage.get('open_dates')
+        if (coverage.get('source') == 'p-xcapi' and isinstance(dates, list) and dates
+                and all(isinstance(d, str) and _date(d) == d <= as_of.isoformat() for d in dates)
+                and dates == sorted(set(dates)) and dates[-1] == coverage.get('as_of')):
+            yield calendar
+            if dates[0] < days[0] <= dates[-1]:
+                prior = [d for d in dates if d < days[0]][-1:]
+    for day in [*prior, *days]:
+        ready = local(live / f'recommend_source_readiness_{day}.json')
+        commit = local(live / f'morning_bundle_commit_{day}.json')
+        receipts = []
+        if ready:
+            yield ready
+            receipts.append(obj(ready))
+        if commit:
+            yield commit
+            binding = obj(commit)
+            pointer = binding.get('checkpoint_path')
+            if isinstance(pointer, str) and re.fullmatch('[0-9a-f]{64}', Path(pointer).parent.name):
+                checkpoint = local(live / 'morning_bundles' / day / Path(pointer).parent.name / 'checkpoint.json', pointer)
+                if checkpoint:
+                    yield checkpoint
+                    capture = obj(checkpoint).get('capture')
+                    if isinstance(capture, dict):
+                        receipts.append(capture.get('source_readiness'))
+        for receipt in receipts:
+            if not isinstance(receipt, dict) or receipt.get('trade_date') != day:
+                continue
+            sources = receipt.get('sources')
+            for row in sources if isinstance(sources, list) else ():
+                if not isinstance(row, dict) or row.get('source') not in PEER_SOURCES or row.get('requested_date') != day:
+                    continue
+                digest = row.get('response_sha256')
+                if isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest) and row.get('response_path'):
+                    response = local(MORNING_CODES / (digest + '.json'), row['response_path'])
+                    if response:
+                        yield response
+
+
 def _capture(root: Path, snapshot_dir: Path | None, as_of: dt.date) -> tuple[dict, dict[str, bytes]]:
     files, contents, missing = [], {}, []
     paths_to_capture = list(paper_reserve_coverage.source_paths(root, as_of))
+    paths_to_capture.extend(_peer_source_paths(root, as_of))
     patterns = PATTERNS
     if as_of >= dt.date(2026, 11, 30):
         patterns += ('output/live/decision_journal.jsonl', 'output/live/alerts.jsonl')
@@ -207,11 +287,22 @@ def _capture(root: Path, snapshot_dir: Path | None, as_of: dt.date) -> tuple[dic
                     record_count=None, first_date=None, last_date=None)
         if relative.endswith(('.json', '.jsonl')):
             try:
-                rows = _rows(data, relative)
-                dates = sorted(d for row in rows if (d := _date(row.get('date') or row.get('day')
-                    or row.get('entry_date') or row.get('ts') or row.get('created_at'))))
-                item.update(record_count=len(rows), first_date=dates[0] if dates else None,
-                            last_date=dates[-1] if dates else None)
+                if Path(relative).parent == MORNING_CODES:
+                    rows = json.loads(data)
+                    if item['sha256'] != path.stem or not isinstance(rows, list):
+                        raise ValueError('invalid morning code list or response checksum')
+                    codes = [(r.get('code') or r.get('stockCode') or r.get('stockId'))
+                             if isinstance(r, dict) else r for r in rows]
+                    if (not all(isinstance(c, str) and re.fullmatch(r'[0-9]{6}\.(XSHG|XSHE|BJSE)', c) for c in codes)
+                            or len(set(codes)) != len(codes)):
+                        raise ValueError('invalid or duplicate morning security codes')
+                    item['record_count'] = len(codes)
+                else:
+                    rows = _rows(data, relative)
+                    dates = sorted(d for row in rows if (d := _date(row.get('date') or row.get('day')
+                        or row.get('entry_date') or row.get('ts') or row.get('created_at'))))
+                    item.update(record_count=len(rows), first_date=dates[0] if dates else None,
+                                last_date=dates[-1] if dates else None)
             except (ValueError, UnicodeError) as exc:
                 item.update(status='invalid', error=str(exc))
         if snapshot_dir is not None:

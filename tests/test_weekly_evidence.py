@@ -339,3 +339,68 @@ def test_non_mapping_source_refs_returns_insufficient(tmp_path, bad_refs):
     group = report['option_comparison']['comparisons'][0]
     assert group['conclusion'] == 'insufficient_evidence'
     assert 'decision_original_missing_or_checksum_mismatch' in group['missing_evidence']
+
+
+def test_frozen_morning_inputs_include_prior_session_conflicts_and_only_local_bound_responses(tmp_path):
+    live = Path('output/live')
+    store = live / 'morning_sources/normalized'
+    day, prior = '2026-11-30', '2026-11-27'
+    write(tmp_path, live/'book_t_v2_trading_calendar.json',
+          {'source': 'p-xcapi', 'as_of': day, 'open_dates': [prior, day]})
+
+    def response(day, kind, codes):
+        raw = json.dumps(codes).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        local = store / (digest + '.json')
+        path = tmp_path / local
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+        return {'requested_date': day, 'source': kind, 'response_sha256': digest,
+                'response_path': str(local), 'status': 'populated'}
+
+    pool = response(day, 'pool:dixi', ['000001.XSHE'])
+    rank1 = response(day, 'sort:38', ['000001.XSHE', '600000.XSHG'])
+    rank2 = response(day, 'sort:38', ['600000.XSHG', '000001.XSHE'])
+    # A producer path from the original checkout still resolves only against the observed root.
+    rank2['response_path'] = '/original/checkout/' + rank2['response_path']
+    previous = response(prior, 'sort:38', ['301000.XSHE'])
+    unrelated = response(day, 'stock_index', ['300001.XSHE'])
+    bad = response(day, 'pool:jieli', ['000002.XSHE'])
+    bad['response_path'] = '/foreign/' + Path(bad['response_path']).name
+    link = response(day, 'pool:qibao', ['000003.XSHE'])
+    link_path = tmp_path / link['response_path']
+    outside = tmp_path / 'elsewhere'
+    link_path.rename(outside)
+    link_path.symlink_to(outside)
+    corrupt = response(day, 'pool:jieli', ['000004.XSHE'])
+    (tmp_path / corrupt['response_path']).write_text('["000005.XSHE"]')
+    daily = {'trade_date': day, 'sources': [pool, rank1, rank2, unrelated, bad, link, corrupt]}
+    ready_path = live/f'recommend_source_readiness_{day}.json'
+    write(tmp_path, ready_path, daily)
+    write(tmp_path, live/f'recommend_source_readiness_{prior}.json', {'trade_date': prior, 'sources': [previous]})
+    for other in ('2026-11-26', '2026-12-01'):
+        write(tmp_path, live/f'recommend_source_readiness_{other}.json', {'trade_date': other, 'sources': []})
+    checkpoint = write(tmp_path, live/'morning_bundles'/day/('a'*64)/'checkpoint.json',
+                       {'capture': {'source_readiness': daily}})
+    commit = write(tmp_path, live/f'morning_bundle_commit_{day}.json',
+                   {'checkpoint_path': str(checkpoint), 'checkpoint_sha256': hashlib.sha256(checkpoint.read_bytes()).hexdigest()})
+
+    report = build_weekly_evidence(tmp_path, as_of=dt.date.fromisoformat(day), snapshot_dir=tmp_path/'snap')
+    items = {r['path']: r for r in report['input_manifest']['files']}
+    for path in (ready_path, checkpoint.relative_to(tmp_path), commit.relative_to(tmp_path)):
+        assert items[str(path)]['status'] == 'captured'
+    for row in (rank1, rank2, previous, pool):
+        item = items[str(store / (row['response_sha256'] + '.json'))]
+        assert item['status'] == 'captured' and item['sha256'] == row['response_sha256']
+    assert items[corrupt['response_path']]['status'] == 'invalid'
+    for row in (unrelated, bad, link):
+        assert str(store / (row['response_sha256'] + '.json')) not in items
+    assert all('2026-12-01' not in p and '2026-11-26' not in p for p in items)
+    write(tmp_path, live/'book_t_v2_trading_calendar.json',
+          {'source': 'p-xcapi', 'as_of': day, 'open_dates': [day]})
+    sparse = build_weekly_evidence(tmp_path, as_of=dt.date.fromisoformat(day))
+    assert previous['response_path'] in {r['path'] for r in sparse['input_manifest']['files']}
+    (tmp_path / pool['response_path']).write_text('[]')
+    assert not verify_snapshots(report)
+    old = build_weekly_evidence(tmp_path, as_of=dt.date.fromisoformat(prior))
+    assert not any(str(store) in r['path'] for r in old['input_manifest']['files'])
