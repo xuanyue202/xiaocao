@@ -126,7 +126,10 @@ def _rows(data: bytes, path: str) -> list[dict]:
 def _capture(root: Path, snapshot_dir: Path | None, as_of: dt.date) -> tuple[dict, dict[str, bytes]]:
     files, contents, missing = [], {}, []
     paths_to_capture = list(paper_reserve_coverage.source_paths(root, as_of))
-    for pattern in PATTERNS:
+    patterns = PATTERNS
+    if as_of >= dt.date(2026, 11, 30):
+        patterns += ('output/live/decision_journal.jsonl', 'output/live/alerts.jsonl')
+    for pattern in patterns:
         new_study = pattern == RISK_REVIEWS or pattern in RISK_SOURCE_PATTERNS
         if new_study and as_of < dt.date(2026, 11, 30):
             continue

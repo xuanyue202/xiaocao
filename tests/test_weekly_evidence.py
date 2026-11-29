@@ -114,6 +114,27 @@ def test_snapshot_replays_source_after_original_changes_and_detects_tampering(tm
     assert verify_snapshots(report)
 
 
+def test_low_open_review_freezes_decisions_and_reports_missing_alerts_from_registration(tmp_path):
+    journal = 'output/live/decision_journal.jsonl'
+    alerts = 'output/live/alerts.jsonl'
+    source = write(tmp_path, journal, [dict(ts='2026-11-30T09:46:38+08:00')], jsonl=True)
+    prior = build_weekly_evidence(tmp_path, as_of=dt.date(2026, 11, 27))['input_manifest']
+    assert journal not in {r['path'] for r in prior['files']}
+    assert alerts not in prior['missing_patterns']
+
+    date = dt.date(2026, 12, 4)
+    snapshot = tmp_path / 'snapshots'
+    first = build_weekly_evidence(tmp_path, as_of=date, snapshot_dir=snapshot)
+    assert alerts in first['input_manifest']['missing_patterns']
+    write(tmp_path, alerts, [dict(book='B', alert='SELL_TRIGGERED')], jsonl=True)
+    report = build_weekly_evidence(tmp_path, as_of=date, snapshot_dir=snapshot)
+    frozen = {item['path']: item for item in report['input_manifest']['files']}
+    for name in (journal, alerts):
+        assert Path(frozen[name]['snapshot_path']).read_bytes() == (tmp_path / name).read_bytes()
+    source.write_text('')
+    assert verify_snapshots(report) == []
+
+
 def test_three_options_produce_verified_support_rejection_and_cost_time_metrics(tmp_path):
     comparison(tmp_path)
     report = build_weekly_evidence(tmp_path, as_of=AS_OF)
