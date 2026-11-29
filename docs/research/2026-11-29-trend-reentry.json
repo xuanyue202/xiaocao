@@ -1,0 +1,15 @@
+{
+  "anchor_account_creation_sha256": "30739c4fb03a740def6d666dbcafc2e886ddfb1ca8a758820a0e1f5a82ea8072",
+  "anchor_date": "2026-11-27",
+  "anchor_receipt_sha256": "e12ef809df188c5c6d163ac942752f6f183046863a967ee219829824c3493947",
+  "anchor_snapshot_sha256": "3d571a0205f110248f8a8f253a89e5b36ce92eb71e041d289fd3e9b3513d9a68",
+  "assumptions": "Hold original v1 quantities and fills fixed; research estimates conditional differences. Revalue EOD after paper exit fees. Stress additionally prices adverse 10bp per side, minimum five or 3bp commission and sell-side 5bp. A stress cash shortfall invalidates that contrast.",
+  "authority": 0,
+  "block": "After own natural trailing-stop exit, suppress same-name original buy in the remaining session and the next two exchange sessions. A stop on an unowned lot does not restart the clock.",
+  "first_session": "2026-11-30",
+  "funding": "Both arms adopt the same hash-bound original closing positions and cash. Freed capital stays idle; no substitution.",
+  "registered": "2026-11-29",
+  "review": "At 10 distinct own-stop/repurchase episodes diagnose only. The first cut after 10 is the first EOD when both arms hold the same quantities and the challenger has no ongoing stop window. All same-date events belong to one period. The second period and final mark must also close with matched holdings and resolved windows. Require at least 10 distinct episodes per disjoint period, 3 instruments overall, positive stress differences in both periods and no worse full stress drawdown. Only then submit for human review. Missing inputs prevent eligibility.",
+  "rule": "v1-own-trail-stop-two-subsequent-sessions-fixed-original-tickets",
+  "script_sha256": "238ed885c04b21c1f73a5b54f382390233c43ba9c727586ff2833cc130f8a552"
+}
