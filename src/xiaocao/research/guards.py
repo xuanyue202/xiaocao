@@ -248,6 +248,9 @@ def evaluate_hypothesis(
         # conservative: two-sided p under alpha AND positive direction.
         "significant": (sig["p"] < effective_alpha) and (sig["t"] > 0),
     }
+    # Statistical separation cannot recover a selection made with later data.
+    if any(row.get("selection_timing") == "retrospective" for row in trades):
+        guards["selection_known_at_entry"] = False
     rejected_by = [k for k, ok in guards.items() if not ok]
 
     warnings: list[str] = []

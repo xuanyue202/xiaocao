@@ -367,6 +367,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
                     "sell_day": sell_day,
                     "code": code,
                     "name": _name(row),
+                    "selection_timing": "retrospective",
                     "raw_rank": rank,
                     "strat_ret": ret,
                     "base_ret": base_ret,
@@ -399,7 +400,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
             "fill_model": f"entry=min(window_vwap, qfq daily open scaled to minute bfq*(1+{args.limit_premium_pct}%)) only if window_low touches limit; no basket retry for raw cohorts",
             "base_ret": "same-day qibao pool mean daily open->next-close return over rows with date_kline coverage",
             "cache": str(args.cache),
-            "note": "price-touch fill is weaker than queue-liquidity proof for one-price limit-up rows; keep authority=0",
+            "note": "Cohorts use retrospective stock details and ranks. Limit touches cannot establish queue fills on locked boards. Research authority remains zero.",
         },
         "coverage": coverage,
         "cohorts": {},
@@ -452,6 +453,7 @@ def write_outputs(summary: dict[str, Any], *, out_dir: Path) -> None:
                     "code": row["code"],
                     "name": row["name"],
                     "raw_rank": row["raw_rank"],
+                    "selection_timing": row["selection_timing"],
                 }, ensure_ascii=False) + "\n")
         with detail_path.open("w", encoding="utf-8") as fh:
             for row in rows:

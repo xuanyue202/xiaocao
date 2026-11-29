@@ -367,6 +367,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
                     "day": day,
                     "code": code,
                     "name": _name(row),
+                    "selection_timing": "retrospective",
                     "raw_rank": details.index(row) + 1,
                     "strat_ret": ret,
                     "base_ret": base_ret,
@@ -394,7 +395,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
             "return": "signal-day qfq open -> D+hold_days qfq close",
             "base_ret": "same-day qibao pool mean return over rows with price data",
             "cache": str(args.cache),
-            "note": "cache-only; no API calls; raw qibao rank is a research/watchlist cohort, not proof of 9:25 tradability",
+            "note": "The dated stock details and ranks are retrospective. Same-day closing fields enter the opening cohort.",
         },
         "coverage": coverage,
         "variants": {},
@@ -437,6 +438,7 @@ def write_outputs(summary: dict[str, Any], *, out_dir: Path) -> None:
                     "code": row["code"],
                     "name": row["name"],
                     "raw_rank": row["raw_rank"],
+                    "selection_timing": row["selection_timing"],
                 }, ensure_ascii=False) + "\n")
     (out_dir / "raw_qibao_rank_summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True),
@@ -461,6 +463,8 @@ def render_md(summary: dict[str, Any]) -> str:
     lines.append(f"- Return: {assumptions['return']}")
     lines.append(f"- Base: {assumptions['base_ret']}")
     lines.append(f"- Cache-only: `{Path(assumptions['cache']).relative_to(ROOT)}`")
+    lines.append("")
+    lines.append(assumptions["note"])
     lines.append("")
     lines.append("## Coverage")
     lines.append("")

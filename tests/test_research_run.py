@@ -77,3 +77,37 @@ def test_research_run_writes_versioned_manifest_and_artifacts(tmp_path):
     assert manifest["diagnostics"]["coverage"]["weight"] == 2
     assert manifest["ledger_entry"]["id"] == "XH-DEMO"
     assert json.loads(ledger.read_text(encoding="utf-8").strip())["id"] == "XH-DEMO"
+
+
+def test_legacy_qibao_exports_and_independently_timed_trades(tmp_path):
+    rows = [dict(day=f"2026-01-{i:02d}", strat_ret=0.01 + (i % 3) * 0.001, base_ret=0)
+            for i in range(1, 13)]
+    for filename, timing, expected in [
+        ("raw_qibao_rank_emitted_qibao_after_xh037.jsonl", "absent", "REJECTED"),
+        ("qibao_cohort_execution_qibao_raw_top10_elec20_buyable.jsonl", "absent", "REJECTED"),
+        ("raw_top10_elec20_open_le6_example.jsonl", "absent", "REJECTED"),
+        ("raw_qibao_rank_undated.jsonl", None, "REJECTED"),
+        ("raw_qibao_rank_unresolved.jsonl", "unknown", "REJECTED"),
+        ("independent_pairs.jsonl", "absent", "PASS"),
+        ("raw_qibao_rank_prospective.jsonl", "pre_entry", "PASS"),
+    ]:
+        path = tmp_path / filename
+        data = rows if timing == "absent" else [dict(r, selection_timing=timing) for r in rows]
+        path.write_text("\n".join(json.dumps(r) for r in data))
+        run_dir = tmp_path / (path.stem + "_run")
+        cmd = [sys.executable, "scripts/research_run.py"]
+        run = subprocess.run([*cmd, "--trades", str(path), "--json", "--run-dir", str(run_dir)],
+                             cwd=ROOT, check=True, text=True, capture_output=True)
+        verdict = json.loads(run.stdout)
+        replay = subprocess.run([*cmd, "--trades", str(run_dir / "trades.jsonl"), "--json"],
+                                cwd=ROOT, check=True, text=True, capture_output=True)
+        assert json.loads(replay.stdout)["verdict"] == expected
+        assert verdict["verdict"] == expected
+        assert ("selection_known_at_entry" in verdict["rejected_by"]) == (expected == "REJECTED")
+
+        if filename == "raw_qibao_rank_emitted_qibao_after_xh037.jsonl":
+            with (run_dir / "trades.jsonl").open("ab") as f:
+                f.write(b"\n")
+            altered = subprocess.run([*cmd, "--trades", str(run_dir / "trades.jsonl"), "--json"],
+                                     cwd=ROOT, text=True, capture_output=True)
+            assert altered.returncode != 0 and "checksum" in altered.stderr

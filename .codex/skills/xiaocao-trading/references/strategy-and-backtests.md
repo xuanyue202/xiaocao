@@ -105,3 +105,7 @@ PYTHONPATH=src python3 scripts/research_trend_leader_basket.py \
 ```
 
 This path is cache-first and uses minute `trade`. Add `--allow-api` only for rate-limited missing bars.
+
+## Timing audit of the historical raw-qibao benchmark
+
+The 2026-06-30 XH-037 PASS used 164 reconstructed rows over 114 days. Its red-candle field matches same-day close versus open within 0.05 percentage points for 163 rows, and the return starts at that day's open. The reported 3.97-point spread describes a retrospective cohort. Historical within-pool jssb rank also needs a timestamp before it can establish a morning choice. Applying a minute fill model to an already selected historical cohort only tests its execution conditional on those names. For new research use the dated producer's pool, stock details, full emitted ranks and Paper decisions before the modeled entry, with independent full-period costed comparison. The weekly Paper workpaper follows the actual sell clock, incomplete K/P coverage and the opportunity cost of missing winners. The June application receipt remains the record of the simulator's deployed mode.

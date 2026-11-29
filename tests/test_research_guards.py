@@ -20,6 +20,14 @@ def _genuine_edge_trades():
     return trades
 
 
+def test_one_retrospective_selection_invalidates_an_otherwise_passing_trial():
+    trades = _genuine_edge_trades()
+    trades[-1]["selection_timing"] = "retrospective"
+    verdict = guards.evaluate_hypothesis(trades)
+    assert verdict["verdict"] == "REJECTED"
+    assert verdict["rejected_by"] == ["selection_known_at_entry"]
+
+
 def test_genuine_consistent_edge_passes():
     v = guards.evaluate_hypothesis(_genuine_edge_trades(), n_tried=1)
     assert v["verdict"] == "PASS", v["rejected_by"]

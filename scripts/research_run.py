@@ -32,6 +32,13 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from xiaocao.research import guards, ledger  # noqa: E402
 
+# Original XH-037 research and detailed exports predate selection_timing.
+# The 164-row cohort used same-day closing fields for an opening entry.
+RETROSPECTIVE_TRADE_FILES = {
+    "31e0961c11c410dc8114801063678eea9f59bbf2748090a9fa94f1cf3f67e26f",
+    "6fa3ddc40decc6abf7fddaf61ea4935003d329cf9aad150103856ab1a2061fd3",
+}
+
 ATTRIBUTION_FIELDS = ("pick_alpha", "entry_slippage", "exit_timing")
 EXPOSURE_FIELDS = ("exposure", "gross_exposure", "net_exposure")
 TURNOVER_FIELDS = ("turnover", "turnover_pct")
@@ -68,11 +75,30 @@ def _git_state() -> dict[str, Any]:
     }
 
 
+def _archived_inputs(path: Path, checksum: str) -> dict:
+    manifest_path = path.with_name("manifest.json")
+    if path.name != "trades.jsonl" or not manifest_path.is_file():
+        return {}
+    manifest = json.loads(manifest_path.read_bytes())
+    if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
+        return {}
+    inputs = manifest.get("inputs")
+    if not isinstance(inputs, dict) or not isinstance(inputs.get("trades_artifact"), str):
+        return {}
+    if Path(inputs["trades_artifact"]).name != path.name:
+        return {}
+    if inputs.get("trades_sha256") != checksum:
+        raise ValueError("Research run trades checksum does not match its manifest")
+    return inputs
+
+
 def _load_trades(path: Path) -> list[dict]:
     trades: list[dict] = []
-    with path.open(encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for raw_line in fh:
+            digest.update(raw_line)
+            line = raw_line.strip()
             if not line:
                 continue
             r = json.loads(line)
@@ -80,6 +106,19 @@ def _load_trades(path: Path) -> list[dict]:
             r["strat_ret"] = float(r["strat_ret"])
             r["base_ret"] = float(r["base_ret"])
             trades.append(r)
+    checksum = digest.hexdigest()
+    inputs = _archived_inputs(path, checksum)
+    source = Path(inputs["trades_source"]) if isinstance(inputs.get("trades_source"), str) else path
+    if checksum in RETROSPECTIVE_TRADE_FILES:
+        for row in trades:
+            row["selection_timing"] = "retrospective"
+    elif inputs.get("contains_retrospective_selection") is True or (source.suffix == ".jsonl" and source.stem.startswith((
+        "raw_qibao_rank_", "qibao_cohort_execution_", "raw_top10_elec20_",
+    ))):
+        # Earlier daily and minute reports used these export names without a timing field.
+        for row in trades:
+            if row.get("selection_timing") != "pre_entry":
+                row["selection_timing"] = "retrospective"
     return trades
 
 
@@ -216,6 +255,7 @@ def _write_run_artifacts(
             "trades_source": str(trades_path),
             "trades_artifact": str(trades_artifact),
             "trades_sha256": _sha256(trades_artifact),
+            "contains_retrospective_selection": any(r.get("selection_timing") == "retrospective" for r in trades),
             "n_rows": len(trades),
         },
         "artifacts": {
