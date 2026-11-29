@@ -1,0 +1,590 @@
+{
+  "schema_version": 1,
+  "knowledge_status": "reusable_knowledge",
+  "authority": 0,
+  "author": "小草",
+  "source": "小草直播",
+  "date": "2026-11-25",
+  "kind": "复盘直播",
+  "summary": "本场可复用的不是当日赢家名单，而是一个有待检验的短线决策链：先判断市场处于短线情绪与退潮环境，再等模式资格标记出现；若次日仍大面积低开且没有触发作者所说的高位极端风险边界，才观察断板修复，并以弱转强作为个股延续条件。原声把取消边界说成‘一直涨跌停’，语义可能涉及连续跌停或涨跌停扩散，但转写不足以把它固定成可执行硬条件。作者同时给出两类风险纪律：环境显示空仓时压制主力基因模式，已有盈利票不恋战、不能承受波动者可减半。所有结论均为authority=0来源先验；个股行情、模式命中、宽度和收益数字没有被独立核实。",
+  "evidence": [
+    {
+      "path": "/Users/xuanyue202/Documents/project/xiaocao/output/live/kol_netdisk_enrichment/artifacts/kol-netdisk-55a19b64ad6d0fff/20261125 11月25日复盘直播-compressed.txt",
+      "sha256": "d960055155e548bb94981cf6e338cdad5d61422722945161bec61cbab0ac01ac",
+      "size": 34878
+    }
+  ],
+  "posture": {
+    "regime": "来源日为指数与科技走弱、作者称短线情绪仍在但连板接力无模式的弱市情境",
+    "dominant_style": "有资格标记后观察断板修复，连板接力低分时回避，主力基因环境空仓时保持保守",
+    "risk": "来源把极弱市场与断板赚钱效应联系起来，但没有完整候选集、成交、失败样本或独立个股核验；不可把逆势赢家叙事当成稳定胜率",
+    "style_ranking": [
+      "环境或模式显示空仓时等待",
+      "资格标记出现且未触发高位极端风险边界时观察断板修复",
+      "个股弱转强仅作条件确认",
+      "连板接力低分或无模式时不参与",
+      "原声‘一直涨跌停’所指风险若出现则取消，但字段含义须先澄清"
+    ]
+  },
+  "regime_call": {
+    "horizon": "来源日及下一交易日；不得延长到2026年11月29日以后",
+    "call": "作者认为弱市不等于没有短线机会；当市场退潮但断板模式重新出现时，可把断板修复作为局部交易窗口，前提是模式资格已出现且未触发原声所说的‘一直涨跌停’风险边界。该边界存在转写歧义，不得直接参数化。",
+    "what_would_falsify": "资格标记消失、模式评分重新不足、出现经重新取证定义清楚的高位极端风险，或者完整样本显示弱市中的断板策略并无更好的可成交风险收益。"
+  },
+  "directions": [
+    {
+      "name": "断板修复",
+      "stance": "来源日后一个交易日的首选观察方向，但必须同时满足大面积低开、模式资格存在和未触发高位极端风险三层条件。",
+      "horizon": "超短线，来源次日",
+      "boundary": "具体宽度数字存在口语与转写歧义，不能提升为固定阈值。"
+    },
+    {
+      "name": "连板接力",
+      "stance": "来源日因没有合格模式且评分过低而不做。",
+      "horizon": "来源日",
+      "boundary": "这是当日状态，不是永久排除。"
+    },
+    {
+      "name": "主力基因模式",
+      "stance": "作者称未来两天应收敛，因为环境信号为偏空或空仓。",
+      "horizon": "来源日起两天",
+      "boundary": "私有环境字段与个股结果均未独立核验。"
+    },
+    {
+      "name": "最高板尾盘上板后的弱转强",
+      "stance": "作者用腾龙一战法描述：市场越差，最高板尾盘逆势上板越值得观察，次日只有弱转强才支持延续。",
+      "horizon": "次日确认",
+      "boundary": "这是来源方法叙述，尚无完整样本证明。"
+    }
+  ],
+  "stocks": [
+    {
+      "name": "逐字稿中的中京电子近音称呼",
+      "code": null,
+      "role": "持有、减半与次日弱转强的主要案例",
+      "lesson": "已有持仓可等待；不能承受波动者可减半；次日需弱转强才支持继续上行。",
+      "evidence_boundary": "名称与代码未由本对象独立市场证据核实，涨停和约40%收益也未核。"
+    },
+    {
+      "name": "盛剑科技",
+      "code": null,
+      "role": "断板模式的次日候选与高位候选案例",
+      "lesson": "高位并非自动排除，但仍受整体断板资格与原声歧义风险边界约束。",
+      "evidence_boundary": "证券目录确认盛剑科技为603324.XSHG；当日封板、模式归属和次日可交易性未独立核实。"
+    },
+    {
+      "name": "逐字稿简称国光的个股",
+      "code": null,
+      "role": "零轴附近高抛与不恋战的退出案例",
+      "lesson": "已有盈利不能替代退出纪律；来源当日明确要求高抛。",
+      "evidence_boundary": "简称不能唯一映射证券，卖点和收益未独立核实。"
+    },
+    {
+      "name": "东方海洋",
+      "code": null,
+      "role": "主力基因模式中的谨慎案例",
+      "lesson": "即使出现个股候选，环境为偏空或空仓时仍压制参与。",
+      "evidence_boundary": "名称、模式归属和行情未独立核实。"
+    },
+    {
+      "name": "好当家、北纬科技、皇台酒业、华生股份近音、真视通近音、青山纸业、荣联科技近音、新兴新材近音、宇特光电近音",
+      "code": null,
+      "role": "断板、连板接力、倒接力或主力基因的历史举例集合",
+      "lesson": "这些名字只能说明作者如何举例，不能证明模式胜率或形成处理时买点。",
+      "evidence_boundary": "多处ASR名称有歧义，且没有逐只行情、成交或收益凭据。"
+    }
+  ],
+  "decision_trace": [
+    {
+      "observation": "作者称来源日下午A股与科技走弱，连板接力没有模式且评分太低。",
+      "inference": "总环境弱，但不同超短模式的可用性可能分化，不能把所有短线方向等同处理。",
+      "action": "当日不做连板接力，只保留断板模式观察。",
+      "why": "模式资格和评分先于个股名字；没有模式时不强行交易。"
+    },
+    {
+      "observation": "作者称此前市场上涨时模式消失，而市场下跌后模式数量和评分增加。",
+      "inference": "他把断板修复视为退潮环境中的相对收益方向。",
+      "action": "若次日仍大面积低开，继续观察断板。",
+      "why": "该方向被认为在弱市中获得相对强度，但仍需取消条件。"
+    },
+    {
+      "observation": "作者原声说出现‘一直涨跌停’或高位‘一直涨跌停’时不看断板，并在另一段称标记没有出现时不提前做；‘一直涨跌停’含义存在转写歧义。",
+      "inference": "断板不是无条件逆势，而是资格标记与高位风险共同约束的条件策略；风险字段须先恢复原义。",
+      "action": "只有标记出现后才安排次日观察；高位极端风险边界未被重新取证前，不把它写成自动化条件。",
+      "why": "把启动条件与取消条件同时保留，避免只记住赢家。"
+    },
+    {
+      "observation": "中京电子近音个股被描述为逆势尾盘上板，作者允许持有或小心者减半，并把次日弱转强作为延续条件。",
+      "inference": "已有持仓管理与新开仓不是同一决策，逆势强度也不能替代次日确认。",
+      "action": "持有人按承受力分批处理；新一日只观察弱转强，不重放来源日买点。",
+      "why": "避免把历史盈利转成无条件追涨。"
+    }
+  ],
+  "judgment_heuristics": [
+    "先看市场环境，再看模式资格，最后才看个股名字。",
+    "启动条件和取消条件必须成对记录；大面积低开不是单独买入理由。",
+    "已有持仓、减仓和新开仓分开判断。",
+    "逆势封板需要次日弱转强确认，不能因历史盈利预设继续涨停。",
+    "私有软件评分与赢家口述都需要完整候选、失败样本和成交证据。"
+  ],
+  "method_principles": [
+    "连板接力没有模式或评分不足时不参与。",
+    "断板策略只有在资格标记出现后才进入次日计划。",
+    "原声‘一直涨跌停’表达了高位极端风险下取消断板计划的意图，但因转写歧义不能成为硬编码条件。",
+    "主力基因环境为空仓时，个股候选不能单独授权参与。",
+    "个股持有与退出要保留承受力差异，不能把减半或持有写成统一动作。"
+  ],
+  "exit_lessons": [
+    "已有盈利票不能恋战；来源当日对国光近音个股给出零轴附近高抛。",
+    "中京电子近音案例中，不能承受波动者可卖一半，另一半等待次日确认；这是条件性管理。",
+    "当模式资格消失，或重新取证后确认的高位极端风险出现时，取消新开仓计划，而不是用历史胜率辩护。",
+    "来源称下周会请两天假且不保证盘中陪看，任何依赖实时口令的计划都应具备无人陪看的退出与风控。"
+  ],
+  "hypotheses": [
+    {
+      "claim": "系统研究候选：最高板尾盘逆势上板后，次日弱转强是否能识别可成交的延续机会，需要独立检验。",
+      "implied_rule": "系统仅把作者给出的最高板、尾盘上板、相对市场强度和次日弱转强整理为待测条件，不把与一致高开的比较优势归给作者，也不把再次涨停当作必然结果。",
+      "falsifiable_test": "建立最高板尾盘上板样本，比较不同大盘强弱与次日开盘结构下的成交率、封板率、次日收益和最大回撤；若弱转强条件没有稳定增量价值则否决。",
+      "expected_effect": "若成立，可把逆势强度转成可检验的次日确认条件；若不成立，避免追逐尾盘板。",
+      "category": "late_limit_weak_to_strong",
+      "knowledge_action": "propose_distinct_candidate",
+      "provenance": "系统研究候选；来源只提供腾龙一战法案例及次日弱转强条件，没有断言其优于一致高开。",
+      "source_basis": [
+        "最高板尾盘上板，作者认为大盘越差相对强度越有意义。",
+        "作者称次日实现弱转强才有再次涨停机会。"
+      ],
+      "related_existing_ids": [],
+      "dedup_boundary": "仅研究最高板尾盘上板后的次日弱转强，不外推到所有断板或所有高位股。"
+    }
+  ],
+  "non_ingestable_support_notes": [
+    {
+      "claim": "界面标记没有出现时不提前做，出现后次日才开始做断板。",
+      "status": "not_for_ingest",
+      "reason": "逐字稿只保留了口语中的‘一’，没有字段名称、计算口径或界面证据；先恢复字段身份，再决定是否提出研究候选。"
+    },
+    {
+      "claim": "美股下跌对次日A股断板有利。",
+      "status": "not_for_ingest",
+      "reason": "来源没有解释机制，也没有美股指数、时点或跨市场样本；只能保留为低置信待核观察。"
+    }
+  ],
+  "strategy_hit_audit": {
+    "status": "completed_narrow_source_day_emission_audit_with_explicit_limits",
+    "scope": "仅审计绑定的11月25日晨间推荐、按事件日期复核的信号快照和日期字符串筛选文件；不审计11月26日次日候选池、作者私有模式或实际赢家结果。",
+    "evidence_bindings": [
+      {
+        "kind": "source_day_recommend",
+        "path": "/Users/xuanyue202/Documents/project/xiaocao/output/live/recommend_2026-11-25.md",
+        "sha256": "b0eb07fd9c3cc49f7098ea568b92b1c7f1e5c3ed121cfaee0a9735fdbadd70d2",
+        "finding": "晨间推荐显示标杆短线起爆为COLD、★E为NONE、该晨间新批次留现金。"
+      },
+      {
+        "kind": "date_string_selected_signal_rows",
+        "path": "/Users/xuanyue202/Documents/project/xiaocao/output/automation_audit/kol_hourly_20261129_14_01a225fd/source_day_signal_snapshots.json",
+        "sha256": "19f8fbecd5332a8fbe43ac1b462d3ba1182912a231da92eb8584071e31eb946c",
+        "selected_rows": 18,
+        "event_date_2026_11_25_rows": 9,
+        "other_event_date_rows": 9,
+        "other_event_date": "2026-11-27",
+        "finding": "按captured_at与date字段判断，18条筛选结果中只有9条属于11月25日；其余9条实际属于11月27日，不能归入来源日发出。"
+      },
+      {
+        "kind": "date_string_selected_positions",
+        "path": "/Users/xuanyue202/Documents/project/xiaocao/output/automation_audit/kol_hourly_20261129_14_01a225fd/source_day_positions.json",
+        "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+        "selected_rows": 0,
+        "finding": "只证明日期字符串筛选没有匹配行，不证明账户持仓为零。"
+      },
+      {
+        "kind": "date_string_selected_paper_trades",
+        "path": "/Users/xuanyue202/Documents/project/xiaocao/output/automation_audit/kol_hourly_20261129_14_01a225fd/source_day_paper_trades.json",
+        "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+        "selected_rows": 0,
+        "finding": "只证明日期字符串筛选没有匹配行，不证明全日没有纸面成交。"
+      }
+    ],
+    "event_date_2026_11_25_emitted_signal_names": [
+      "超越科技",
+      "爱朋医疗",
+      "科源制药",
+      "百普赛斯",
+      "南华仪器",
+      "瑞迪智驱",
+      "成都先导",
+      "康希诺",
+      "泰诺麦博"
+    ],
+    "per_stock_classifications": [
+      {
+        "surface_form": "中金电子／中金链／中金",
+        "candidate_identity": "中京电子002579.XSHE",
+        "source_role": "来源日持有、减半与次日弱转强案例",
+        "source_quotes": [
+          "中金电子下午又涨停了",
+          "我今天还提醒你们可以不用卖"
+        ],
+        "identity_status": "unresolved_asr",
+        "local_audit_classification": "no_evidence",
+        "reason": "目录存在中京电子，但原声多种近音不足以证明指代；不能用正式候选名在本地发出文件中的缺席制造未发出结论。",
+        "winner_status": "source_claim_unverified"
+      },
+      {
+        "surface_form": "盛剑科技／圣剑科技",
+        "resolved_identity": "盛剑科技603324.XSHG",
+        "source_role": "11月26日断板观察候选与来源日高位候选",
+        "source_quotes": [
+          "依然看断板盛剑科技",
+          "高的是圣剑科技和真通真视通"
+        ],
+        "identity_status": "resolved_directory_with_source_exact_name_elsewhere",
+        "local_audit_classification": "not_emitted",
+        "reason": "完整晨间recommend与11月25日九条事件日信号均无盛剑科技；但直播在收盘后把它列为次日候选，本审计没有11月26日候选池，不能称系统错失。",
+        "winner_status": "source_claim_unverified",
+        "classification_scope": "bound_2026_11_25_morning_sources"
+      },
+      {
+        "surface_form": "好当家",
+        "resolved_identity": "好当家600467.XSHG",
+        "source_role": "历史断板或连板接力案例",
+        "source_quotes": [
+          "好当家，好当家也牛逼",
+          "好当家吃了也好呀，21个点"
+        ],
+        "identity_status": "resolved_directory",
+        "local_audit_classification": "not_emitted",
+        "reason": "完整晨间recommend与11月25日九条事件日信号均无好当家；来源角色主要是历史成绩例证，未发出不构成来源日错失。",
+        "winner_status": "historical_return_claim_unverified",
+        "classification_scope": "bound_2026_11_25_morning_sources"
+      },
+      {
+        "surface_form": "国光",
+        "candidate_identity": null,
+        "source_role": "来源日零轴高抛案例",
+        "source_quotes": [
+          "国光还专门提醒你们赶紧高抛卖"
+        ],
+        "identity_status": "unresolved_short_name",
+        "local_audit_classification": "no_evidence",
+        "reason": "简称无法唯一映射证券，不能与本地发出名称做可靠对照。",
+        "winner_status": "source_claim_unverified"
+      },
+      {
+        "surface_form": "龙联科技",
+        "candidate_identity": "荣联科技002642.XSHE",
+        "source_role": "历史主力基因案例",
+        "source_quotes": [
+          "龙联科技。龙联科技。"
+        ],
+        "identity_status": "unresolved_asr",
+        "local_audit_classification": "no_evidence",
+        "reason": "目录存在荣联科技，但原声为龙联科技，缺少足以确认指代的代码或上下文。",
+        "winner_status": "source_claim_unverified"
+      },
+      {
+        "surface_form": "黄台酒业",
+        "candidate_identity": "皇台酒业000995.XSHE",
+        "source_role": "前一日主力基因历史案例",
+        "source_quotes": [
+          "昨天是黄台酒业啊"
+        ],
+        "identity_status": "unresolved_asr",
+        "local_audit_classification": "no_evidence",
+        "reason": "目录存在皇台酒业，但近音原声与历史行情均未独立确认。",
+        "winner_status": "source_claim_unverified"
+      },
+      {
+        "surface_form": "北纬科技",
+        "resolved_identity": "北纬科技002148.XSHE",
+        "source_role": "历史连板接力或断板案例",
+        "source_quotes": [
+          "北纬科技。牛逼不牛逼",
+          "北纬科技就更不用多说了啊，第二天涨大涨"
+        ],
+        "identity_status": "resolved_directory",
+        "local_audit_classification": "not_emitted",
+        "reason": "完整晨间recommend与11月25日九条事件日信号均无北纬科技；来源在回看其他日期，未发出不构成11月25日错失。",
+        "winner_status": "historical_return_claim_unverified",
+        "classification_scope": "bound_2026_11_25_morning_sources"
+      },
+      {
+        "surface_form": "华生／华升股份",
+        "candidate_identity": "华升股份或其他近音证券",
+        "source_role": "历史高位或地天板案例",
+        "source_quotes": [
+          "华生对对对，华生确实就是地铁版吧",
+          "这一天就是华升股份嘛"
+        ],
+        "identity_status": "unresolved_conflicting_asr",
+        "local_audit_classification": "no_evidence",
+        "reason": "同场转写在华生与华升股份之间冲突，本次目录证据也未提供精确匹配行。",
+        "winner_status": "source_claim_unverified"
+      },
+      {
+        "surface_form": "正通／证通电子／正东电子／真通真视通",
+        "candidate_identity": "真视通002771.XSHE或其他证券",
+        "source_role": "来源日高位主板候选与历史断板案例",
+        "source_quotes": [
+          "高的是圣剑科技和真通真视通",
+          "断板正东电子也是断板"
+        ],
+        "identity_status": "unresolved_conflicting_asr",
+        "local_audit_classification": "no_evidence",
+        "reason": "目录存在真视通，但多种冲突转写可能对应一个或多个对象，不能合并后审计发出。",
+        "winner_status": "source_claim_unverified"
+      },
+      {
+        "surface_form": "青山纸业",
+        "resolved_identity": "青山纸业600103.XSHG",
+        "source_role": "来源日较低位置主板候选",
+        "source_quotes": [
+          "今天其实我跳过了这个北交所，圣剑真通和青山纸业",
+          "你怕高的，你就去低的"
+        ],
+        "identity_status": "resolved_directory_and_exact_source_name",
+        "local_audit_classification": "not_emitted",
+        "reason": "完整晨间recommend与11月25日九条事件日信号均无青山纸业；来源称当日选择但没有订单、成交或账户证据，不能把未发出解释为系统错失。",
+        "winner_status": "source_claim_unverified",
+        "classification_scope": "bound_2026_11_25_morning_sources"
+      }
+    ],
+    "unperformed_steps": [
+      "没有读取或重建11月26日的推荐、原始候选池、模式排名与资格快照，因此不能审计收盘后次日候选是否被次日系统发出。",
+      "没有调用或读取xiao_cao_index_v2、私有断板或连板模式的全市场原始池，不能比较老师点名票与未点名全体候选。",
+      "没有调用证券逐只日线、分钟线或第二行情提供方，不核实涨停、零轴、高低位置、收益、反包或弱转强。",
+      "没有读取券商、APP服务端仿真或完整Paper账本的权威账户终态，不核实订单、成交、持仓、费用或退出。",
+      "没有把日期字符串筛选0行提升为账户持仓0或全日成交0。",
+      "没有验证作者私有软件中的‘1’、模式评分、赚钱效应或主力基因环境字段。"
+    ],
+    "conclusion": "窄审计只证明绑定的11月25日晨间本地发出集合与作者点名集合没有可证命中；其中清楚名称可标未发出，音近与冲突名称只能标无证据。它不证明系统错失、本应发出、作者赢家真实、全日无成交或任何模式优劣。"
+  },
+  "timing_notes": [
+    "来源事件日为2026年11月25日，处理日为2026年11月29日；所有‘明天’观点指11月26日，均已过期。",
+    "‘这两天主力基因悠着点’最晚覆盖来源日后两天，处理时已过期。",
+    "‘下周请两天假’仍可能影响11月30日开始的一周，但具体日期和是否能手机连线未知。",
+    "当前绑定行情只支持11月25日指数弱市背景与提供方最新返回11月27日指数点，不续期任何个股或模式判断。"
+  ],
+  "typo_corrections": [
+    {
+      "raw": "中金电子／中金链／中金",
+      "corrected": "上下文可能指中京电子，但未由本对象独立身份材料确认",
+      "confidence": "medium",
+      "basis": "同场连续指向同一高标案例；没有权威名称代码凭据。"
+    },
+    {
+      "raw": "圣剑科技",
+      "corrected": "上下文可能指盛剑科技",
+      "confidence": "medium",
+      "basis": "同场同时出现盛剑科技和圣剑近音；正式身份与代码未独立核验。"
+    },
+    {
+      "raw": "龙联科技",
+      "corrected": "可能指荣联科技，保持未解析",
+      "confidence": "low",
+      "basis": "只有一次口述，缺代码与行业上下文。"
+    },
+    {
+      "raw": "黄台酒业",
+      "corrected": "可能指皇台酒业，保持未解析",
+      "confidence": "medium",
+      "basis": "近音明显但没有独立证券身份凭据。"
+    },
+    {
+      "raw": "正通／证通电子／正东电子／真通真视通",
+      "corrected": "上下文可能共同指真视通，也不能排除多个对象",
+      "confidence": "low",
+      "basis": "ASR形态冲突，不能强制合并。"
+    },
+    {
+      "raw": "新兴新材／宇特光电",
+      "corrected": "未解析证券名称",
+      "confidence": "low",
+      "basis": "缺代码、交易所和足够上下文。"
+    }
+  ],
+  "feedback_review": {
+    "status": "not_addressed",
+    "calibration_applied": false,
+    "reason": "父级已运行--feedback且没有flagged prior；空标记不构成校准证据。"
+  },
+  "action_summary": {
+    "posture_update": "no_change：不修改或续期全局姿态。",
+    "playbook_update": "no_change：来源执行观察保持authority=0，不修改playbook、策略或参数。",
+    "hypothesis_update": "actual_result：XH-402已作为SYSTEM authority=0新候选生成；XH-351仅为partial_related_support_not_recurrence，2026-11-25不进入其source_dates或source_refs；本修订hypotheses=[]，不重复摄入。",
+    "audit_evidence": "完成窄来源日发出审计：11月25日事件日信号9条；清楚点名证券可判断是否出现在绑定晨间recommend与这9条信号中，音近或冲突名称一律no_evidence；positions与paper trades日期字符串筛选0行不提升为账户或全日终态。",
+    "instrumentation_todo": "如要完成真正策略命中审计，仍须读取11月26日原始候选池和模式资格，调用或读取全市场index/API与逐只行情，核对权威订单、成交、持仓和费用，并保留未点名及失败样本。",
+    "generated_index_result": {
+      "path": "reference/experience/distill_action_log.jsonl",
+      "rows": 243,
+      "sha256": "ab18b020c07391cd70ceb6397ef08b37efb0bc4eee7170cd36162e774a814f48",
+      "status": "refreshed_before_this_revision"
+    },
+    "hypothesis_registry_result": {
+      "path": "reference/experience/xiaocao_hypotheses.jsonl",
+      "rows": 409,
+      "sha256": "99795e4e3440853d1c5c14a6e29b95a4bf0e2b6acdcbe3773d68deb7b1d1b34e",
+      "xh351_source_dates": [
+        "2026-11-06",
+        "2026-11-23"
+      ],
+      "xh402_status": "present_authority_zero_candidate"
+    },
+    "routing": [
+      "append_only_revision_only",
+      "remove_xh351_from_this_source_ingestable_hypotheses",
+      "preserve_xh351_partial_related_assessment_without_source_date",
+      "preserve_xh402_no_duplicate_ingest",
+      "no_pending_398_dedup_instruction",
+      "knowledge_notes_no_new_hypothesis",
+      "narrow_emission_audit_not_strategy_outcome_audit",
+      "no_publication_reminder_book_or_account_replay",
+      "authority_zero_no_auto_tune"
+    ]
+  },
+  "hypothesis_correction": {
+    "retract_from_ingestable_hypotheses": [
+      {
+        "base_hypothesis_index": 0,
+        "base_claim": "系统研究候选：极弱市场广度会降低红盘排名模式的候选密度；低吸、连板或断板是否因此具有更好的可成交结果，需要独立检验。",
+        "existing_id": "XH-351",
+        "operation": "remove_from_this_source_ingestable_hypotheses",
+        "reason": "XH-351的完整命题要求极弱广度下红盘排名模式候选密度下降，并跨低吸、连板和断板比较可成交结果。本场只说明来源日弱市、连板接力没有模式、断板模式数量或评分恢复；没有红盘排名候选密度、低吸比较、完整跨模式候选数或可成交结果，因此不是完整复现。",
+        "replacement_hypothesis": null,
+        "source_date_update": "none",
+        "must_not_add_source_date": "2026-11-25",
+        "must_not_add_source_ref_sha256": "d960055155e548bb94981cf6e338cdad5d61422722945161bec61cbab0ac01ac"
+      }
+    ],
+    "related_assessments": [
+      {
+        "existing_id": "XH-351",
+        "relation": "partial_related_support_not_recurrence",
+        "authority": 0,
+        "source_basis": [
+          {
+            "quote": "之前大盘在涨，然后我们的模式没了",
+            "meaning": "来源观察到此前市场上涨时私有模式缺位。"
+          },
+          {
+            "quote": "现在大盘在跌",
+            "meaning": "来源把当时环境描述为转弱。"
+          },
+          {
+            "quote": "模式评分越来越多，越来越高",
+            "meaning": "来源声称市场下跌后可用模式数量或评分恢复。"
+          },
+          {
+            "quote": "但今天没有连板接力做啊",
+            "meaning": "来源明确称当日连板接力没有可做模式。"
+          }
+        ],
+        "supported_fragment": "弱市中不同短线模式可能分化，连板接力缺位而断板恢复。",
+        "unsupported_xh351_elements": [
+          "没有证明红盘排名模式候选密度下降。",
+          "没有完整记录低吸、连板和断板的候选数、可成交数和无候选日。",
+          "没有比较三类模式的可成交结果、次日收益或最大不利变动。",
+          "没有固定开盘时点的广度分层和红盘排名样本。"
+        ],
+        "consumer_action": "只作为相关研究背景保存，不进入hypotheses数组，不增加XH-351的source_dates或source_refs。"
+      }
+    ],
+    "existing_results": [
+      {
+        "id": "XH-402",
+        "claim": "系统研究候选：最高板尾盘逆势上板后，次日弱转强是否能识别可成交的延续机会，需要独立检验。",
+        "status": "already_generated_system_candidate_authority_zero",
+        "authority": 0,
+        "source_dates": [
+          "2026-11-25"
+        ],
+        "source_sha256": "d960055155e548bb94981cf6e338cdad5d61422722945161bec61cbab0ac01ac",
+        "boundary": "来源只提供最高板、尾盘逆势上板和次日弱转强条件；比较设计、成交检验和增量价值均由系统提出，不能归为作者已证明。",
+        "revision_action": "no_reingest_no_duplicate"
+      }
+    ],
+    "hypotheses": []
+  },
+  "preserved_source_knowledge": {
+    "status": "knowledge_note_only_no_new_hypothesis",
+    "source_date_status": "expired",
+    "summary": "来源保留绿盘低吸、低位与高位候选分层、高位不自动排除三条执行观察；它们缺少固定定义、价格、成交和结果，不再新建候选。",
+    "notes": [
+      {
+        "topic": "断板绿盘低吸",
+        "quote": "就两步断，绿盘低吸。",
+        "meaning": "作者把绿盘低吸作为断板模式的口述入场位置。",
+        "limitations": [
+          "没有给出绿盘幅度、观察时点、订单类型、滑点、止损和失败样本。",
+          "来源日与次日窗口已经过期。"
+        ]
+      },
+      {
+        "topic": "低位青山纸业候选与高位盛剑科技、真视通近音候选的层级",
+        "quotes": [
+          "你怕高的，你就去低的",
+          "高的是圣剑科技和真通真视通",
+          "今天其实我跳过了这个北交所，圣剑真通和青山纸业"
+        ],
+        "meaning": "上下文把青山纸业置于较低位置候选，把盛剑科技和可能指真视通的对象置于较高位置候选；怕高者可选低位。",
+        "identity_boundaries": [
+          "证券目录确认青山纸业600103.XSHG和盛剑科技603324.XSHG。",
+          "原声‘真通真视通’仍不能唯一确认是否指真视通002771.XSHE。",
+          "低位口述中另有转写为‘情商职业’的脏文本；这里只依据同场后续明确出现青山纸业建立可能上下文，不把脏文本静默当成正式身份。"
+        ]
+      },
+      {
+        "topic": "高位不自动排除",
+        "quotes": [
+          "我说高的没什么问题",
+          "所以圣剑高的低的全加进来"
+        ],
+        "meaning": "来源日高位候选没有被位置本身自动排除；该判断仍受断板资格与原声高位风险边界约束。",
+        "limitations": [
+          "不能外推为一般追高规则。",
+          "盛剑科技来源日行情、真视通近音身份和实际成交均未核实。"
+        ]
+      }
+    ],
+    "hypothesis_action": "none"
+  },
+  "revision_scope": {
+    "scope": "knowledge_only_append_only_revision",
+    "reason": "独立审阅证明原知识草稿把本场对XH-351的局部相关材料写成完整复现，并把窄本地发出审计描述得过宽；已接受的语义、报告、bundle和原知识字节保持不变。",
+    "invariants": [
+      "原semantic_draft、knowledge_draft、bundle、receipt、已发布报告和已经发生的外部效果均不修改、不重放。",
+      "本文件不新增知识候选、不重复摄入XH-402，也不为XH-351追加2026-11-25来源日期或来源引用。",
+      "本文件只修订知识消费、来源相关性和窄策略发出审计；不修改姿态、playbook、参数、Book或账户。",
+      "逐股审计中的未发出只表示绑定的晨间推荐和按事件日期识别的信号行没有该清楚名称，不代表本应发出、实际成交、账户终态或次日结果。"
+    ]
+  },
+  "reader_correction_assessment": {
+    "material_reader_correction_required": false,
+    "reason": "已发布文本把XH-351放在‘知识判断’与‘研究候选’语境，并明确仍需独立检验、不能自动改策略；‘精确复用既有研究候选’可解释为引用既有研究问题，不等于宣称本场完整复现或追加来源日期。知识消费中的复现关系由本修订明确纠正即可。",
+    "report_body_action": "none",
+    "reader_briefing_action": "none",
+    "reminder_or_book_replay": "forbidden"
+  },
+  "base_bindings": {
+    "source_evidence": {
+      "path": "/Users/xuanyue202/Documents/project/xiaocao/output/live/kol_netdisk_enrichment/artifacts/kol-netdisk-55a19b64ad6d0fff/20261125 11月25日复盘直播-compressed.txt",
+      "sha256": "d960055155e548bb94981cf6e338cdad5d61422722945161bec61cbab0ac01ac"
+    },
+    "knowledge_draft": {
+      "path": "/Users/xuanyue202/Documents/project/xiaocao/output/live/kol_xiaocao_live/semantic_requests/kol-ef9faa201702/.semantic_delegation/bb30ed8417687fc82fd64d3ffcbb720caba4a64b42550b9532a0791960613a01/knowledge_draft.json",
+      "sha256": "78ae0c341c4200de0ed7596f034abe3c90c0b0d7cc686a14fa31642670e0d101",
+      "mutation": "none"
+    },
+    "semantic_draft": {
+      "path": "/Users/xuanyue202/Documents/project/xiaocao/output/live/kol_xiaocao_live/semantic_requests/kol-ef9faa201702/.semantic_delegation/bb30ed8417687fc82fd64d3ffcbb720caba4a64b42550b9532a0791960613a01/semantic_draft.json",
+      "sha256": "c734cdc7935ee085e66d337c04c716179d6226d6895a3cb3b04b4fe57bd72979",
+      "mutation": "none"
+    }
+  },
+  "review_revision_metadata": {
+    "kind": "knowledge_post_review_revision",
+    "status": "final",
+    "title": "11月25日小草知识审阅追加修订",
+    "corrected_at": "2026-11-29T07:10:53Z",
+    "revision_sha256": "0e316c3a8be6035fb1fb9e68b69fa86fbf310a3c5f4205ce0bc1da39b5e9e208"
+  }
+}
