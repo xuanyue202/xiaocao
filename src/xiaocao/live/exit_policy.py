@@ -181,9 +181,9 @@ def strong_hold_reason(
     is_trend_leader = ("接力" in mode) or ("连板" in mode) or ("★KP" in flags and jsjl > 0) or xcjw >= 300
 
     if up_price > 0 and latest_price >= up_price * 0.997:
-        return "NEAR_LIMIT_UP"
+        return "NEAR_LIMIT_UP" if latest_price <= up_price else "PRICE_ABOVE_REPORTED_LIMIT"
     if pct_change_rate >= 9.5:
-        return "LIMIT_UP_DAY"
+        return "LARGE_DAILY_GAIN"
     if is_trend_leader and pct_change_rate >= 8.0 and day_high > 0 and latest_price >= day_high * 0.995:
         return "TURNED_LEADER_NEAR_HIGH"
     if strict:

@@ -29,9 +29,22 @@ SPLIT_PILOT = 'output/live/book_b_live_execution/entry_clock_pilot/'
 DAY_PAIR_REGISTERED = dt.date(2026, 11, 28)
 DAY_PAIR_STUDIES = {"app_split": "APP 原单拆出 100 股", "relay_walkdown": "封板顺延对现金"}
 FORWARD_REVIEWS = 'output/research/entry_clock_forward/reviews/*.json'
+RISK_REVIEWS = 'output/research/entry_clock_forward/risk_reviews/*.json'
+PAUSE_OBSERVATIONS = 'output/research/pause_opportunities/'
+CARRY_OBSERVATIONS = 'output/research/pause_opportunities_carry/'
+HOLD_OBSERVATIONS = 'output/research/entry_clock_forward/hold_exit/'
+
+RISK_SOURCE_PATTERNS = (
+    PAUSE_OBSERVATIONS + 'registration.json', PAUSE_OBSERVATIONS + 'days/*.json',
+    CARRY_OBSERVATIONS + 'registration.json', CARRY_OBSERVATIONS + 'days/*.json',
+    CARRY_OBSERVATIONS + 'anchors/*.json', HOLD_OBSERVATIONS + 'registration.json',
+    HOLD_OBSERVATIONS + 'closing/*.json', HOLD_OBSERVATIONS + 'quotes/*/*.json',
+    HOLD_OBSERVATIONS + 'calendar/*.json', HOLD_OBSERVATIONS + 'reconciled_closing/*.json',
+)
 
 OPTIONS = ('baseline_no_kol', 'current_bounded', 'kol_challenger')
 PATTERNS = (
+    RISK_REVIEWS, *RISK_SOURCE_PATTERNS,
     SPLIT_PILOT + "authorization.json", SPLIT_PILOT + "assignments/*.json", SPLIT_PILOT + "pause",
     DAY_PAIR + "registration.json", DAY_PAIR + "*.close.json", DAY_PAIR + "*.morning.json",
     DAY_PAIR + "split_evidence/*.json", DAY_PAIR + "*.relay-decision.json", DAY_PAIR + "*.relay-entry.json",
@@ -113,9 +126,15 @@ def _capture(root: Path, snapshot_dir: Path | None, as_of: dt.date) -> tuple[dic
     files, contents, missing = [], {}, []
     paths_to_capture = []
     for pattern in PATTERNS:
+        new_study = pattern == RISK_REVIEWS or pattern in RISK_SOURCE_PATTERNS
+        if new_study and as_of < dt.date(2026, 11, 30):
+            continue
         paths = sorted(p for p in root.glob(pattern) if p.is_file())
         if pattern == FORWARD_REVIEWS:
             paths = [p for p in paths if _date(p.stem) == p.stem and p.stem <= as_of.isoformat()][-1:]
+        if new_study:
+            paths = [p for p in paths if all(not _date(part) or _date(part) <= as_of.isoformat()
+                     for part in p.relative_to(root).parts)]
         if not paths:
             missing.append(pattern)
         paths_to_capture.extend(paths)
@@ -616,6 +635,59 @@ def _research_runs(contents: dict[str, bytes], *, as_of: dt.date) -> list[dict]:
     return results
 
 
+def observe_pause_and_hold(contents: dict[str, bytes], as_of: dt.date) -> dict:
+    """Read the two research accounts from the same frozen weekly input manifest."""
+    cutoff = as_of.isoformat()
+    if cutoff < "2026-11-30":
+        return {"status": "before_first_session"}
+    closed = _load(contents, f"output/research/entry_clock_forward/closed_sessions/{cutoff}.json")
+    last = closed[0].get("last_open", cutoff) if closed and closed[0].get("day") == cutoff else cutoff
+    prefix = RISK_REVIEWS.removesuffix("*.json")
+    reports = {Path(p).stem: p for p in contents if p.startswith(prefix) and Path(p).stem <= last}
+    if last not in reports:
+        return {"status": "gap", "as_of": cutoff, "missing_summary_for": last}
+    missing = []
+    latest = None
+    for day in sorted(reports):
+        rows = _load(contents, reports[day])
+        row = rows[0] if len(rows) == 1 else {}
+        hashes = row.get("source_hashes")
+        sessions = row.get("exchange_sessions")
+        if (row.get("as_of") != day or row.get("authority") != 0 or row.get("schema_version") != 1
+                or not isinstance(hashes, dict) or not isinstance(sessions, list) or not sessions
+                or not all(isinstance(d, str) and _date(d) == d for d in sessions)
+                or sessions != sorted(set(sessions)) or sessions[-1] != day
+                or not isinstance(row.get("studies"), dict)):
+            missing.append(reports[day])
+            continue
+        carry_reg = _load(contents, CARRY_OBSERVATIONS + 'registration.json')
+        anchor = carry_reg[0].get('source_sha256', '') if carry_reg else ''
+        required = {CARRY_OBSERVATIONS + 'registration.json', CARRY_OBSERVATIONS + f'anchors/{anchor}.json',
+                    HOLD_OBSERVATIONS + 'closing/2026-11-27.json', PAUSE_OBSERVATIONS + 'registration.json', PAUSE_OBSERVATIONS + f'days/{day}.json',
+                    HOLD_OBSERVATIONS + 'registration.json', HOLD_OBSERVATIONS + f'closing/{day}.json',
+                    HOLD_OBSERVATIONS + f'calendar/{day}.json'}
+        for session in sessions:
+            required.update((CARRY_OBSERVATIONS + f'days/{session}.json',
+                             PAUSE_OBSERVATIONS + f'days/{session}.json',
+                             HOLD_OBSERVATIONS + f'calendar/{session}.json',
+                             HOLD_OBSERVATIONS + f'closing/{session}.json',
+                             HOLD_OBSERVATIONS + f'quotes/{session}/0930.json',
+                             HOLD_OBSERVATIONS + f'quotes/{session}/0945.json'))
+        if day == last:
+            required.update(p for p in contents if any(Path(p).match(pattern) for pattern in RISK_SOURCE_PATTERNS)
+                            and all(not _date(part) or _date(part) <= last for part in Path(p).parts))
+        missing.extend(sorted(required - hashes.keys()))
+        missing.extend(p for p, digest in hashes.items() if p not in contents or _hash(contents[p]) != digest)
+        if row.get("errors") or not {"app_hold", "paper_pause", "historical_carry"} <= (row.get("studies") or {}).keys():
+            missing.append(reports[day])
+        if day == last:
+            latest = row
+            missing.extend(prefix + d + '.json' for d in sessions if d not in reports)
+    return {"status": "gap" if missing or latest is None else "captured",
+            "as_of": last, "source_gaps": sorted(set(missing)), "studies": (latest or {}).get("studies", {}),
+            "source": reports[last], "authority": 0}
+
+
 def build_weekly_evidence(root: Path, *, as_of: dt.date, snapshot_dir: Path | None = None) -> dict:
     from xiaocao.research.shortline_comparison import observe_shortline_research
     manifest, contents = _capture(root, snapshot_dir, as_of)
@@ -698,6 +770,7 @@ def build_weekly_evidence(root: Path, *, as_of: dt.date, snapshot_dir: Path | No
         paper_fill_audit=_fill_audit(contents, as_of), accounting_observations=accounting,
         production_observations=build_production_observations(contents, as_of=as_of),
         entry_cycle_review=observe_entry_cycle(contents, as_of),
+        pause_and_hold_review=observe_pause_and_hold(contents, as_of),
         day_limit_pair=observe_day_pair(contents, as_of),
         shortline_research=observe_shortline_research(contents, as_of=as_of),
         app_b_forward=observe_app_b_forward(contents, as_of=as_of),
@@ -765,6 +838,28 @@ def render_weekly_evidence(report: dict, *, include_exploration_proposals: bool 
                          f"实际退出相对 09:31 影子的已结净差 {trial['net_difference_yuan']} 元。")
     elif day_pair.get("status") in ("invalid", "registered"):
         lines.append(f"APP 同限价 DAY 影子状态 {day_pair['status']}，{day_pair.get('reason', '等待首次自然收盘')}。")
+    risk_review = report.get("pause_and_hold_review", {})
+    if risk_review.get("status") in ("captured", "gap"):
+        lines += ["", "### Paper 暂停与 APP 尾盘强持的同资金观察", "",
+                  f"截止 {risk_review['as_of']}，取证状态 {risk_review['status']}。"
+                  f"当周冻结来源：{risk_review.get('source', '缺当日研究回执')}。"
+                  "分组账本、手续费和逐日缺口见计划 pause_and_hold_review。跨权益日的股息、送转与配股另待核实。"]
+        studies = risk_review.get("studies", {})
+        for cost, arm in studies.get("paper_pause", {}).get("arms", {}).items():
+            count = arm["closed_cohort_days"]
+            net = f"{arm['closed_cohort_net_cents']/100:+.2f} 元" if count else "待结算"
+            lines.append(f"- Paper 暂停期 {cost}：已平仓且证据完整的买入日 {count} 个，"
+                         f"相对现金净差 {net}，未平 {len(arm['open_lots'])} 笔。")
+        for name, arm in studies.get("historical_carry", {}).get("arms", {}).items():
+            net = arm.get("net_vs_cash_cents")
+            settled = f"{net/100:+.2f} 元" if net is not None else "待完整结算"
+            lines.append(f"- 11 月历史余仓 {name}，状态 {arm['state']}，相对现金 {settled}。")
+        for family, group in studies.get("app_hold", {}).get("families", {}).items():
+            for reason, row in group.get("by_reason", {}).items():
+                lines.append(f"- APP {family}／{reason}：可配对 {row['matched']} 笔，未平 {row['open']} 笔，"
+                             f"隔夜相对尾盘的逐决策净卖款差（元），"
+                             f"常规 {row['normal_delta_yuan'] if row['matched'] else '待结'}、"
+                             f"压力 {row['stress_delta_yuan'] if row['matched'] else '待结'}。")
     cycle = report.get('entry_cycle_review') or {}
     if cycle.get("status") == "observed":
         lines += ["", "### 盘中买点与低位接力的同资金对照", "",

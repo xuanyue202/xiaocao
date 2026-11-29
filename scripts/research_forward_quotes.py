@@ -81,7 +81,7 @@ def collect(client, codes, day, minute, deadline, clock, sleep):
     }
 
 
-def close_guard(client, code, day):
+def close_guard(client, code, day, *, include_bid_price=False):
     payload = client.second_line_detail_info(code)
     if isinstance(payload, dict) and code in payload:
         payload = {**payload[code], "code": payload[code].get("code", code)}
@@ -103,9 +103,12 @@ def close_guard(client, code, day):
             continue
         down, bid = float(r["downPrice"]), float(r["buyVol1"])
         if math.isfinite(down) and down > 0 and math.isfinite(bid) and bid >= 0:
-            return {
+            guard = {
                 "down": down,
                 "bid_shares": bid if minute == "1500" else None,
                 "quote_at": timestamp.isoformat(),
             }
+            if include_bid_price:
+                guard.update(code=code, upper=r.get("upPrice"), bid_price=r.get("buyPrice1"))
+            return guard
     return None

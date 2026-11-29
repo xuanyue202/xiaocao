@@ -13,6 +13,10 @@ from pathlib import Path
 
 import research_relay_cycle as relay
 import research_day_limit_pair as day_pair
+import research_app_hold_exit as hold_exit
+import research_pause_carry as pause_carry
+import research_pause_opportunities as pause_opportunities
+from xiaocao.research.weekly_evidence import RISK_SOURCE_PATTERNS
 from research_forward_review import publish_review
 from research_forward_quotes import (
     CHINA,
@@ -42,6 +46,64 @@ from xiaocao.research.entry_clock import (
 ROOT = Path(__file__).resolve().parents[1]
 BOOK = ROOT / "output/research/entry_clock_forward"
 PHASES = ("0931", "0945", "0946")
+
+
+def observe_pause_and_hold(day, sessions, early, base_url):
+    """Keep quote/ledger failures isolated from the other natural clock participants."""
+    gaps = {}
+    studies = {}
+    try:
+        studies["app_hold"] = hold_exit.run(BOOK, ROOT / "output/live", day, sessions, early, base_url)
+        current = [g for g in studies["app_hold"]["gaps"]
+                   if g.get("day") == day and (not early or g.get("slot"))]
+        if current:
+            gaps["app_hold"] = current
+    except Exception as exc:
+        gaps["app_hold"] = f"{type(exc).__name__}: {exc}"
+    if early:
+        return {"studies": studies, "errors": gaps}
+
+    for name, module in (("paper_pause", pause_opportunities), ("historical_carry", pause_carry)):
+        try:
+            client = XiaocaoClient(base_url=base_url, cache=None, retries=0, timeout=3,
+                                   minimum_request_interval=0.8)
+            module.observe(ROOT, day, sessions, client)
+            studies[name] = module.status(ROOT)
+            if day in studies[name]["coverage_gaps"]:
+                gaps[name] = studies[name]["coverage_gaps"][day]
+        except Exception as exc:
+            gaps[name] = f"{type(exc).__name__}: {exc}"
+    sources = {}
+    for pattern in RISK_SOURCE_PATTERNS:
+        for file in ROOT.glob(pattern):
+            path = file.relative_to(ROOT)
+            if any(part[:10] > day for part in path.parts if len(part) >= 10 and part[4:5] == "-" and part[7:8] == "-"):
+                continue
+            sources[str(path)] = hashlib.sha256(file.read_bytes()).hexdigest()
+    summary = {"schema_version": 1, "as_of": day, "authority": 0, "studies": studies,
+               "errors": gaps, "source_hashes": sources,
+               "exchange_sessions": [d for d in sessions if "2026-11-30" <= d <= day]}
+    path = BOOK / "risk_reviews" / f"{day}.json"
+    relay.atomic_write(path, relay.encode(summary), immutable=True)
+    return summary
+
+
+def risk_study_status(stamp, *, register=False):
+    day = stamp.date().isoformat()
+    studies, errors = {}, {}
+    for name, module in (("app_hold", hold_exit), ("paper_pause", pause_opportunities), ("historical_carry", pause_carry)):
+        try:
+            if module is hold_exit:
+                if register:
+                    module.register(BOOK, ROOT / "output/live", stamp)
+                studies[name] = module.status(BOOK, day)
+            else:
+                if register:
+                    module.register(ROOT, stamp)
+                studies[name] = module.status(ROOT)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            errors[name] = f"{type(exc).__name__}: {exc}"
+    return {"studies": studies, "errors": errors}
 
 
 def frozen(day, observed):
@@ -426,6 +488,7 @@ def main():
         pool_samples = {}
         closed_today = False
         paired_day = None
+        risk_review = None
         if args.run and stamp.weekday() < 5:
             client = XiaocaoClient(
                 base_url=load_settings(None).base_url,
@@ -476,7 +539,8 @@ def main():
                 previous = max(d for d in sessions if d < day)
                 early = stamp.hour < 15
                 # The price-clock participant always runs on its original thread and HTTP client.
-                with ThreadPoolExecutor(max_workers=3) as pool:
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    risk_job = pool.submit(observe_pause_and_hold, day, sessions, early, client.base_url)
                     day_job = pool.submit(
                         day_pair.run_with_relay,
                         BOOK,
@@ -524,6 +588,10 @@ def main():
                         pool_samples = {
                             "sampler": {"complete": False, "error": type(exc).__name__}
                         }
+                    try:
+                        risk_review = risk_job.result()
+                    except Exception as exc:
+                        risk_review = {"errors": {"receipt": f"{type(exc).__name__}: {exc}"}}
         result = report(state)
         if cycle_path.exists() and not cycle_error:
             cycle_state = json.loads(cycle_path.read_bytes())
@@ -554,6 +622,10 @@ def main():
                     "cash_comparison":(last or {}).get("relay_walkdown",{}).get("net_yuan")}
         if pool_samples:
             result["pool_observations"] = pool_samples
+        if risk_review is not None:
+            result["pause_and_hold"] = risk_review
+        elif args.init or args.status:
+            result["pause_and_hold"] = risk_study_status(stamp, register=args.init)
         print(json.dumps(result, ensure_ascii=False))
         if args.run and (
             result["forward_review"].get("status") == "gap"
@@ -561,6 +633,7 @@ def main():
             or (paired_day is not None and (paired_day["status"] == "gap" or day in paired_day.get("walkdown_gaps",[])))
             or day in result["coverage_gaps"]
             or any(not x["complete"] for x in pool_samples.values())
+            or (risk_review is not None and bool(risk_review.get("errors")))
         ):
             raise SystemExit(1)
 

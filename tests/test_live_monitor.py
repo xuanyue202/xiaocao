@@ -103,7 +103,7 @@ def test_eod_discipline_keeps_limit_up_style_exception() -> None:
     )
 
     assert decision["triggered"] is False
-    assert decision["hold_reason"] in {"NEAR_LIMIT_UP", "LIMIT_UP_DAY"}
+    assert decision["hold_reason"] == "NEAR_LIMIT_UP"
 
 
 def test_soft_trailing_stop_is_deferred_intraday() -> None:

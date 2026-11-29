@@ -461,7 +461,17 @@ def apply_buy_policy(baseline: list[dict], decision: dict, risk: dict, *,
                    paper_decision_support=metadata)
         if "mode_exec_target_weight" in row:
             row["mode_exec_target_weight"] = float(row["mode_exec_target_weight"]) * scale
-        audit.append({"code": row["code"], **metadata})
+        audit_slot = {"code": row["code"], **metadata}
+        if kill_factor == 0:
+            # Retain the original modeled entry even though the funded leg is zero.
+            # Keeping this on the audit slot avoids creating an A/B position.
+            fill = row.get("_paper_fill") or {}
+            audit_slot["paused_entry"] = {
+                "price": price, "basis": fill.get("basis"),
+                "eligibility_basis": fill.get("fill_eligibility_basis"),
+                "cost_evidence": fill.get("fill_cost_evidence"),
+            }
+        audit.append(audit_slot)
         if shares >= 100:
             selected.append(row)
     return selected, audit

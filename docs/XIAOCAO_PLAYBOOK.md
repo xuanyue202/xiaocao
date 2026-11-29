@@ -57,7 +57,7 @@
 
 ## 四、纪律 — 出场(为什么不卖 / 分批 / 方向还在就扛 / 卖点后移)
 
-- **方向还在就扛**:趋势没结束,跌下去是低吸点不是卖点;"你在趋势里赚钱为什么要动它"(06-16/06-21,圣阳类反复问"能不能持有"→方向在就持有)。`[已编码]` `strong_hold_reason` 强持有抑制(NEAR_LIMIT_UP / LIMIT_UP_DAY / TURNED_LEADER_NEAR_HIGH / STRONG_TREND_HOLD)
+- **方向还在就扛**:趋势没结束,跌下去是低吸点不是卖点;"你在趋势里赚钱为什么要动它"(06-16/06-21,圣阳类反复问"能不能持有"→方向在就持有)。`[已编码]` `strong_hold_reason` 强持有抑制(NEAR_LIMIT_UP / LARGE_DAILY_GAIN / TURNED_LEADER_NEAR_HIGH / STRONG_TREND_HOLD；历史 LIMIT_UP_DAY 表示涨幅达 9.5%，核对是否接近涨停需查当时涨停价)
 - **卖点后移到 14:55,盘中只执行硬地板**:盘中检查点只 EXECUTE HARD_STOP,普通 trailing/composite 恶化是 DIAGNOSE(deferred),14:55 纪律 pass 才执行——否则稀疏检查点把 2% trailing 变成"卖 D+1 早盘低点"(decompose_pnl 验证)。`[已编码]` staged exit / `EOD_DISCIPLINE_TIME=14:55`
 - **硬止损 8%**:catastrophic 才盘中砍,且强持有时不触发(限价跌停无买盘 LIMIT_DOWN_NO_BID 单独 block)。`[已编码]` `HARD_STOP` dd≥8% & not soft_hold;`sell_block_reason`
 - **卖趋势不必等破位**:趋势"不再领涨、形成轮动"就准备卖,在高点减最舒服(06-01)。`[先验]`

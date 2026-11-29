@@ -88,3 +88,12 @@ def test_1455_strong_hold_suppresses_discipline_exit():
     detail = {"upPrice": 11.0, "pctChangeRate": 9.9, "high": 11.0}
     d = _call(detail=detail, latest_price=10.98, dd_pct=3.0, now=T_1456)
     assert d["triggered"] is False and d["hold_reason"] == "NEAR_LIMIT_UP"
+
+
+def test_large_gain_below_chinext_limit_remains_held_with_its_own_reason():
+    result = _call(
+        detail={"pctChangeRate": 11.07, "high": 17.35, "upPrice": 18.65},
+        latest_price=17.26, peak=17.35, now=T_1456,
+    )
+    assert not result["triggered"]
+    assert result["hold_reason"] == "LARGE_DAILY_GAIN"

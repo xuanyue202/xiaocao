@@ -862,6 +862,8 @@ def _compute_status(
             else None
         ),
         "market_guard_down_price": _detail_float(detail, "downPrice"),
+        "market_guard_up_price": _detail_float(detail, "upPrice"),
+        "market_pct_change": _detail_float(detail, "pctChangeRate"),
         "best_bid_price": _detail_float(detail, "buyPrice1"),
         "best_bid_volume": _detail_float(detail, "buyVol1"),
         "sell_block_reason": _sell_block_reason(detail),

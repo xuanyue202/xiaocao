@@ -714,6 +714,13 @@ def _run_book_b_live_intraday_locked(
                 state_root, trade_date=trade_date, owned_lot_id=lot.owned_lot_id
             )
             handoff_block_reason = None
+            # Include the quote fields in the identity only when this producer supplies them.
+            # Prior decision receipts retain their original bytes and IDs.
+            hold_quote = {
+                key: status[key]
+                for key in ("market_guard_up_price", "market_pct_change")
+                if status.get(key) is not None
+            }
             decision_id = _sha256(
                 {
                     "trade_date": trade_date,
@@ -722,6 +729,7 @@ def _run_book_b_live_intraday_locked(
                     "broker_snapshot_sha256": account.broker_snapshot_sha256,
                     "triggered": triggered,
                     "sell_reason": reason,
+                    **hold_quote,
                     "decision_phase": status.get("decision_phase"),
                     "kol_decision_id": kol_decision.get("decision_id"),
                     "kol_decision_sha256": kol_decision.get("decision_sha256"),
@@ -761,6 +769,7 @@ def _run_book_b_live_intraday_locked(
                     else status.get("market_guard_observed_at")
                 ),
                 "market_guard_down_price": status.get("market_guard_down_price"),
+                **hold_quote,
                 "best_bid_price": status.get("best_bid_price"),
                 "best_bid_volume": status.get("best_bid_volume"),
                 "dd_pct": status.get("dd_pct"),
