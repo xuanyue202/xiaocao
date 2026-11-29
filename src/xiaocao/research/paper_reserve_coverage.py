@@ -100,8 +100,51 @@ def _original_terminal(load, day):
     return claim, result, entries
 
 
+def _mode_return_lots(entries, day, result_sha, *, frozen=None, slots=None, snapshot_sha=None):
+    """Compare a verified original purchase to cash only on a dated, signed prior return."""
+    lots = []
+    for code, entry in sorted(entries.items()):
+        shares = entry.get("shares")
+        valid_shares = type(shares) is int and shares > 0 and shares % 100 == 0
+        approved = (slots or {}).get(code, {}).get("final_shares")
+        matches = (frozen or {}).get(code, [])
+        row = matches[0] if len(matches) == 1 else {}
+        value = row.get("mode_return_raw")
+        latest = row.get("mode_evidence_latest_date")
+        window = row.get("mode_state_window")
+        numeric = type(value) in (float, int) and math.isfinite(value)
+        try:
+            date = dt.date.fromisoformat(latest).isoformat()
+        except (TypeError, ValueError):
+            date = None
+        decision, reason = "unknown", None
+        if not valid_shares:
+            reason = "invalid_terminal_shares"
+        elif frozen is None:
+            reason = "unverified_snapshot"
+        elif type(approved) is not int or approved % 100 != 0 or approved < shares:
+            reason = "unverified_approved_shares"
+        elif len(matches) != 1 or not row.get("mode"):
+            reason = "ambiguous_or_missing_mode"
+        elif not numeric:
+            reason = "missing_mode_return"
+        elif not date or date != latest or date >= day:
+            reason = "unproven_prior_evidence_date"
+        elif type(window) is not int or window < 1:
+            reason = "missing_mode_window"
+        else:
+            decision = "cash" if value <= 0 else "keep"
+        lots.append({"entry_date": day, "code": code, "mode": row.get("mode"),
+                     "paper_bought_shares": shares if valid_shares else None, "decision": decision, "reason": reason,
+                     "mode_return_raw": value if numeric else None,
+                     "mode_evidence_latest_date": latest, "mode_state_window": window,
+                     "terminal_receipt_sha256": result_sha, "snapshot_raw_sha256": snapshot_sha})
+    return lots
+
+
 def observe_day(contents: dict[str, bytes], day: str) -> dict:
     refs = {}
+    mode_return_lots = None
 
     def raw(path):
         key = str(path)
@@ -124,6 +167,8 @@ def observe_day(contents: dict[str, bytes], day: str) -> dict:
                      "休市回执不完整")
             return {"day": day, "status": "exchange_closed", "sources": refs}
 
+        claim, result, entries = _original_terminal(load, day)
+        mode_return_lots = _mode_return_lots(entries, day, result["receipt_sha256"])
         consumer = load(LIVE / "morning_consumers" / f"paper-{day}.json")
         published = dt.datetime.fromisoformat(consumer["published_at"])
         _require(consumer["market_date"] == day and consumer["status"] == "ready" and published.tzinfo
@@ -142,7 +187,6 @@ def observe_day(contents: dict[str, bytes], day: str) -> dict:
         for row in original_rows:
             frozen.setdefault(row["code"], []).append(row)
         stars = {s["code"] for s in eligible_buy_rows(original_rows)}
-        claim, result, entries = _original_terminal(load, day)
         _require(claim["snapshot_sha256"] == consumer["snapshot_raw_sha256"], "策略消费与盘前快照不符")
         adj = _bound(claim["strategy_adjudication"])
         _require(adj["schema_version"] == "book-b-adjudication.v1" and adj["runtime"] == "paper" and adj["book"] == "B" and adj["input_coverage"] == "complete_frozen_batch"
@@ -156,6 +200,8 @@ def observe_day(contents: dict[str, bytes], day: str) -> dict:
         _require(entries.keys() <= slots.keys()
                  and set(claim["baseline_codes"]) == slots.keys()
                  and priority | slots.keys() <= frozen.keys(), "分配席位或成交分母不一致")
+        mode_return_lots = _mode_return_lots(entries, day, result["receipt_sha256"],
+                                             frozen=frozen, slots=slots, snapshot_sha=consumer["snapshot_raw_sha256"])
         files = [p for p in contents if Path(p).match(f"{LIVE}/auto/runs/*/paper-opening-high-{day}.json")]
         _require(len(files) == 1, "首分钟采价原件缺失或重复")
         capture_path = Path(files[0])
@@ -220,7 +266,7 @@ def observe_day(contents: dict[str, bytes], day: str) -> dict:
             allocated = _weight(slot["baseline_target_weight"]) if slot else None
             approved = _shares(slot["final_shares"]) if slot else 0
             bought = _shares(entries[code]["shares"]) if code in entries else 0
-            _require(bought <= approved, "成交量超出批准股数")
+            _require(code not in entries or 0 < bought <= approved, "成交量无效或超出批准股数")
             seats.append({"code": code, "name": s.get("name"), "mode": s.get("mode") if len(matches) == 1 else None,
                           "source_modes": [m.get("mode") for m in matches],
                           "raw_candidate_rank": s.get("mode_exec_candidate_rank") if len(matches) == 1 else None,
@@ -231,6 +277,7 @@ def observe_day(contents: dict[str, bytes], day: str) -> dict:
                           "allocated_shares_before_risk": _shares(slot["baseline_shares"]) if slot else 0,
                           "approved_shares": approved, "paper_bought_shares": bought})
         return {"day": day, "status": "source_blocked" if "source_blocked" in result["status"] else "observed",
+                "mode_return_lots": mode_return_lots,
                 "priority_count": len(priority), "capture_codes": order if new_capture else sorted(captured), "seats": seats,
                 "priority_outside_capture": sorted(priority - planned),
                 "capture_priority_codes": preferred if new_capture else None,
@@ -244,7 +291,10 @@ def observe_day(contents: dict[str, bytes], day: str) -> dict:
                                      and r["allocated_target_weight_before_risk"] > r["sizing_reference_weight"] + 1e-8],
                 "allocation_reason": claim.get("reason"), "terminal": result["status"], "sources": refs}
     except (KeyError, ValueError, OSError, TypeError, AttributeError, ArithmeticError) as exc:
-        return {"day": day, "status": "gap", "reason": str(exc), "sources": refs}
+        gap = {"day": day, "status": "gap", "reason": str(exc), "sources": refs}
+        if mode_return_lots is not None:
+            gap["mode_return_lots"] = mode_return_lots
+        return gap
 
 
 ERRORS = (KeyError, ValueError, OSError, TypeError, AttributeError, ArithmeticError)
@@ -405,6 +455,7 @@ def _attribution(contents, sessions, as_of):
 def weekly(contents, as_of):
     current = _week(as_of)
     sessions, funded, gaps = [], [], []
+    mode_return_lots, mode_return_gaps = [], []
     for day in _days(START, as_of):
         if day not in current and str(CLOSED / f"{day}.json") not in contents:
             try:
@@ -413,8 +464,12 @@ def weekly(contents, as_of):
                     continue
             except ERRORS as exc:
                 gaps.append({"day": day, "reason": str(exc)})
+                mode_return_gaps.append({"day": day, "reason": str(exc)})
                 continue
         observed = observe_day(contents, day)
+        mode_return_lots.extend(observed.get("mode_return_lots", []))
+        if observed["status"] == "gap" and "mode_return_lots" not in observed:
+            mode_return_gaps.append({"day": day, "reason": observed["reason"]})
         if day in current:
             sessions.append(observed)
         if observed["status"] == "gap":
@@ -423,6 +478,7 @@ def weekly(contents, as_of):
             funded.append(observed)
     events, refs = _attribution(contents, funded, as_of.isoformat())
     return {"sessions": sessions, "attribution_events": events, "event_screen_gaps": gaps, "ledger_sources": refs,
+            "mode_return_lots": mode_return_lots, "mode_return_screen_gaps": mode_return_gaps,
             "first_session": START.isoformat(), "authority": 0}
 
 
@@ -453,6 +509,14 @@ def render(report):
                 failed = ("、".join(r["code"] for r in failures) or "无") if failures is not None else "未单列"
                 lines.append(f"  采价时优先 {len(day['capture_priority_codes'])} 只，计划内未收到边界报价 {unread}。"
                              f"原终端报告入场成本缺证 {failed}。")
+    if "mode_return_lots" in report:
+        lots = report["mode_return_lots"]
+        def list_lots(decision):
+            return "、".join(f"{r['entry_date']} {r['code']}（{r['paper_bought_shares'] or '数量待核'} 股）"
+                             for r in lots if r["decision"] == decision) or "无"
+        lines.append(f"- 累计买入 {len(lots)} 笔，按原模式历史净回报 ≤0 转现金对照 {list_lots('cash')}。"
+                     f"缺证据按原买入 {list_lots('unknown')}。"
+                     f"另有 {len(report.get('mode_return_screen_gaps', []))} 天未核齐原始买入。")
     events = report.get("attribution_events", [])
     lines.append(f"- 自 {report.get('first_session', START.isoformat())} 跟踪漏席且实买加重的原仓，"
                  f"共 {len(events)} 条待核或已核记录，另有 {len(report.get('event_screen_gaps', []))} 个日期筛查缺证。"

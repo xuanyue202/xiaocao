@@ -28,6 +28,7 @@ import numpy as np
 
 from xiaocao.utils.atomic_files import atomic_write
 from xiaocao.strategy.mode_switch import select_executable_candidates
+from xiaocao.strategy.rules import RAW_QIBAO_BENCHMARK_MODE
 
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
@@ -201,7 +202,8 @@ def capture(candidates, client, date_iso, is_live, top_n=3, out=OUT, book="B", o
         for c in candidates:
             c.update(auc_status="deferred_support", vb_rank=9999, vb_star=False)
     _assign_mode_rotation_star(candidates, top_n=top_n)
-    select_executable_candidates(candidates, top_n=top_n)
+    observe_breakout = is_live and (book or "B") == "B"
+    select_executable_candidates(candidates, top_n=top_n, observe_breakout_ranks=observe_breakout)
 
     out.parent.mkdir(parents=True, exist_ok=True)
     ts = datetime.now().isoformat(timespec="seconds")
@@ -305,6 +307,8 @@ def capture(candidates, client, date_iso, is_live, top_n=3, out=OUT, book="B", o
             **{k: c.get(k) for k in ("auc_date", "auc_pct", "auc_match_vol", "auc_amt",
                                       "auc_residual_imb", "auc_buy_residual_ratio", "auc_status")},
         }
+        if observe_breakout and c.get("mode") == RAW_QIBAO_BENCHMARK_MODE:
+            rec["breakout_rank_observation"] = c["breakout_rank_observation"]
         new_lines.append(json.dumps(rec, ensure_ascii=False, default=str))
     if on_captured:
         on_captured(("\n".join(new_lines) + "\n").encode())

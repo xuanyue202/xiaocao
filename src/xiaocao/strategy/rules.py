@@ -122,9 +122,8 @@ def check_qibao(
       - 方向红盘起爆 (jssb ≥ QUALIFIED_JW=150 with direction support, pctChange in (0, 3]):
         weaker score but direction共振, tighter pct cap
       - 标杆短线起爆 (raw qibao rank top10 + 电子/20cm + open≤6 + red + non-limit):
-        XH-037 PASS cohort. This covers 小草复盘里的趋势尾声/短线标杆股 where
-        absolute EOD jssb decays but raw qibao rank + board/industry context
-        carried the edge.
+        The simulator adopted this branch following XH-037. The historical study
+        used the entry day's closing candle to construct its opening cohort.
       - 高开标杆起爆 (same raw-qibao base, open in (6,10], non-limitlike):
         2026-06-30 human-gated paper-only promotion of the high-open watch
         sub-bucket after fill-aware PASS evidence.
@@ -136,13 +135,13 @@ def check_qibao(
     All variants filter out already 涨停 and non-red rows. The strict jssb modes
     still stop after the top-N raw-rank prefix once jssb falls below
     QUALIFIED_JW/1.3; 标杆短线起爆 deliberately ignores that old absolute jssb
-    floor inside its validated top-N cohort.
+    floor inside its top-N cohort.
     """
     output = []
     for rank, detail in enumerate(details, start=1):
         focus = _direction_obj(detail, picked_block, picked_category)
         # Strict qibao can stop once jssb falls below the discounted floor, but
-        # the validated raw-rank branch must still inspect the top-N prefix.
+        # the raw-rank branch must still inspect the top-N prefix.
         if rank > RAW_QIBAO_RANK_TOP_N and _num(detail.get("jssb")) < QUALIFIED_JW / DIRECTION_DISCOUNT:
             break
         pct = _num(

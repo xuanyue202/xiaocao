@@ -23,6 +23,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+from xiaocao.strategy.rules import RAW_QIBAO_BENCHMARK_MODE
 
 ACTIVE = "ACTIVE"
 PROVISIONAL = "PROVISIONAL"
@@ -656,10 +657,41 @@ def target_weights(states: Sequence[str]) -> list[float]:
     return [PROVISIONAL_TARGET_WEIGHT if state == PROVISIONAL else active_weight for state in states]
 
 
+def _observe_breakout_ranks(
+    rows: list[dict], eligible: list[dict], rank_pct: dict[int, float],
+    k_pct: dict[int, float], p_pct: dict[int, float],
+) -> None:
+    """Record a parallel ranking for the original mode's seats before publication."""
+    targets = [row for row in rows if row.get("mode") == RAW_QIBAO_BENCHMARK_MODE]
+    if not targets:
+        return
+    eligible_count = len(eligible)
+    k_count = sum(_num(row.get("k_score")) is not None for row in eligible)
+    p_count = sum(_num(row.get("p_score")) is not None for row in eligible)
+    for row in targets:
+        row["breakout_rank_observation"] = {
+            "eligible_count": eligible_count, "k_count": k_count, "p_count": p_count,
+            "within_mode_rank": None,
+        }
+
+    def sort_key(index: int) -> tuple:
+        row = eligible[index]
+        k = k_pct[index] if k_count == eligible_count else 0.5
+        p = p_pct[index] if p_count == eligible_count else 0.5
+        score = 0.5 * rank_pct[index] + 0.25 * k + 0.25 * p
+        p_tie = float(row["p_score"]) if p_count == eligible_count else 0.0
+        return -score, -float(row["mode_exec_rank_score"]), -p_tie, str(row.get("code") or "")
+
+    indices = [i for i, row in enumerate(eligible) if row.get("mode") == RAW_QIBAO_BENCHMARK_MODE]
+    for rank, i in enumerate(sorted(indices, key=sort_key), start=1):
+        eligible[i]["breakout_rank_observation"]["within_mode_rank"] = rank
+
+
 def select_executable_candidates(
     candidates: Sequence[Mapping[str, Any]],
     *,
     top_n: int = 3,
+    observe_breakout_ranks: bool = False,
 ) -> list[dict[str, Any]]:
     """Apply the shared mode gate, soft stock rank, and target weights.
 
@@ -687,6 +719,8 @@ def select_executable_candidates(
     rank_pct = _rank_percentiles(eligible, "mode_exec_rank_score")
     k_pct = _rank_percentiles(eligible, "k_score")
     p_pct = _rank_percentiles(eligible, "p_score")
+    if observe_breakout_ranks:
+        _observe_breakout_ranks(rows, eligible, rank_pct, k_pct, p_pct)
     for index, row in enumerate(eligible):
         row["mode_exec_score"] = 0.50 * rank_pct[index] + 0.25 * k_pct[index] + 0.25 * p_pct[index]
     eligible.sort(key=lambda row: (

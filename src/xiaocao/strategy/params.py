@@ -45,12 +45,12 @@ REGISTRY: dict[str, Param] = {
                                 "板块方向共振时阈值除以此 (threshold/1.3)", (1.1, 1.6, 0.1)),
     "RAW_QIBAO_RANK_TOP_N": Param(
         "RAW_QIBAO_RANK_TOP_N", 10, "strategy.rules",
-        "raw qibao rank 标杆分支: 取小草红盘起爆 raw rank 前 N; XH-037 PASS 2025-07-01..2026-06-29",
+        "标杆分支取红盘起爆原榜前 N。XH-037 历史研究使用了当日收盘字段，开盘超额待验证。",
         (5, 20, 1),
     ),
     "RAW_QIBAO_OPEN_PCT_CAP": Param(
         "RAW_QIBAO_OPEN_PCT_CAP", 6.0, "strategy.rules",
-        "raw qibao rank 标杆分支: 可控开幅上限; XH-037 PASS 2025-07-01..2026-06-29",
+        "标杆分支的开幅上限。XH-037 历史研究使用了当日收盘字段，开盘超额待验证。",
         (3.0, 8.0, 0.5),
     ),
     "RAW_QIBAO_HIGH_OPEN_PCT_CAP": Param(

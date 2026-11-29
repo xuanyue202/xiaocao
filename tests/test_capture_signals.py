@@ -70,6 +70,56 @@ def _cand(code: str, p_score: float, kp_star: bool, *, mode: str = "绿断低吸
     }
 
 
+@pytest.mark.parametrize(("k", "p", "first"), [
+    ([None, None, 1, 1], [1, 9, 5, 4], "000002.XSHE"),  # retain complete P
+    ([1, 9, 5, 4], [9, None, 5, 4], "000002.XSHE"),     # retain complete K
+    ([0, 0, 0, 0], [1, 9, None, 5], "000001.XSHE"),    # ignore partial P, including tie-break
+    ([9, 1, 5, 4], [1, 9, 4, 5], "000002.XSHE"),        # fully covered tied sum, use P
+])
+def test_breakout_observation_in_original_capture_keeps_execution_ranks(tmp_path, k, p, first):
+    from copy import deepcopy
+    from xiaocao.strategy.mode_switch import select_executable_candidates
+
+    target = "标杆短线起爆"
+    candidates = []
+    for i, mode in enumerate([target, target, "绿断低吸", "首红断低吸"]):
+        row = _cand(f"{i + 1:06d}.XSHE", 0, False, mode=mode)
+        row.update(mode_exec_rank_score="10", k_score=k[i], p_score=p[i])
+        candidates.append(row)
+    bj = _cand("920001.BJSE", 99, False, mode=target)
+    candidates.append(bj)
+    baseline = select_executable_candidates(deepcopy(candidates))
+    captured = []
+    capture(candidates, FakeAuctionClient({}), "2026-11-30", is_live=True, enrich_auction=False,
+            out=tmp_path / "signals.jsonl", on_captured=captured.append)
+    rows = [json.loads(line) for line in captured[0].splitlines()]
+    for actual, original in zip(rows, baseline, strict=True):
+        for field in ("mode_exec_star", "mode_exec_score", "mode_exec_rank",
+                      "mode_exec_candidate_rank", "mode_exec_target_weight"):
+            assert actual[field] == original[field]
+    target_rows = {r["code"]: r["breakout_rank_observation"] for r in rows if r["mode"] == target}
+    assert target_rows[first] == {
+        "eligible_count": 4, "k_count": sum(v is not None for v in k),
+        "p_count": sum(v is not None for v in p), "within_mode_rank": 1,
+    }
+    assert sorted(o["within_mode_rank"] for c, o in target_rows.items() if c != bj["code"]) == [1, 2]
+    assert target_rows[bj["code"]]["within_mode_rank"] is None
+    assert all("breakout_rank_observation" not in r for r in rows if r["mode"] != target)
+
+
+def test_breakout_observation_distinguishes_all_cold_from_historical_rows(tmp_path):
+    cand = _cand("000001.XSHE", 9, False, mode="标杆短线起爆")
+    cand.update(mode_state="COLD", mode_trade_eligible=False)
+    path = tmp_path / "signals.jsonl"
+    for is_live in (True, False):
+        capture([cand], FakeAuctionClient({}), "2026-11-30", is_live=is_live, out=path)
+    live, historical = [json.loads(line) for line in path.read_text().splitlines()]
+    assert live["breakout_rank_observation"] == {
+        "eligible_count": 0, "k_count": 0, "p_count": 0, "within_mode_rank": None,
+    }
+    assert "breakout_rank_observation" not in historical
+
+
 def test_forced_contrast_swaps_auction_worst_pick(tmp_path: Path) -> None:
     # A picks: c1, c2, c3 (by P). c3 has the worst auction quality; c4 (non-A)
     # has better auction quality -> B = {c1, c2, c4}.

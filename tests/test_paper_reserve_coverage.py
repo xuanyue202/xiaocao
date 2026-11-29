@@ -25,7 +25,7 @@ def dump(path, row):
     path.write_text(json.dumps(row, ensure_ascii=False))
 
 
-def files(root, *, buy=True, scale=1, first_star=True, nav=20000, extra_mode=False):
+def files(root, *, buy=True, scale=1, first_star=True, nav=20000, extra_mode=False, mode_evidence=None):
     snapshot = root / reserve.LIVE / "morning_bundles" / DAY / ("b" * 64) / "original/snapshot.jsonl"
     snapshot.parent.mkdir(parents=True)
     rows = [dict(code=f"{i:06d}.XSHE", date=DAY, book="B", is_live=True, name=str(i),
@@ -33,6 +33,7 @@ def files(root, *, buy=True, scale=1, first_star=True, nav=20000, extra_mode=Fal
                  mode_exec_target_weight=.25 if i == 9 or (i == 1 and first_star) else 0, mode_exec_candidate_rank=i)
             for i in range(1,10)]
     codes = [r["code"] for r in rows]
+    rows[0].update(mode_evidence or {})
     if extra_mode:
         rows.append({**rows[0], "mode": "C", "mode_exec_star": False, "mode_exec_target_weight": 0})
     snapshot.write_text("".join(json.dumps(r) + "\n" for r in rows))
@@ -103,6 +104,68 @@ def test_verified_zero_missing_terminal_and_wrong_run_are_distinct(tmp_path):
     damaged = dict(contents)
     damaged[run] = json.dumps({**json.loads(contents[run]),"thread_id":"other"}).encode()
     assert reserve.observe_day(damaged,DAY)["status"] == "gap"
+
+
+@pytest.mark.parametrize(("value", "latest", "window", "extra", "decision", "reason"), [
+    (.25, "2026-11-27", 5, False, "keep", None),
+    (0, "2026-11-27", 5, False, "cash", None),
+    (-.25, "2026-11-27", 20, False, "cash", None),
+    (None, "2026-11-27", 5, False, "unknown", "missing_mode_return"),
+    (False, "2026-11-27", 5, False, "unknown", "missing_mode_return"),
+    (-1, None, 5, False, "unknown", "unproven_prior_evidence_date"),
+    (-1, DAY, 5, False, "unknown", "unproven_prior_evidence_date"),
+    (-1, "2026-12-01", 5, False, "unknown", "unproven_prior_evidence_date"),
+    (-1, "2026-11-27", None, False, "unknown", "missing_mode_window"),
+    (-1, "2026-11-27", 5, True, "unknown", "ambiguous_or_missing_mode"),
+])
+def test_cash_study_requires_a_unique_bought_mode_and_prior_dated_return(
+        tmp_path, value, latest, window, extra, decision, reason):
+    files(tmp_path, mode_evidence=dict(mode_return_raw=value, mode_evidence_latest_date=latest,
+                                      mode_state_window=window), extra_mode=extra)
+    contents = {str(p.relative_to(tmp_path)): p.read_bytes() for p in reserve.source_paths(tmp_path,AS_OF)}
+    week = reserve.weekly(contents, AS_OF)
+    lot, = week["mode_return_lots"]
+    assert (lot["entry_date"], lot["code"], lot["paper_bought_shares"]) == (DAY, "000001.XSHE", 1000)
+    assert (lot["decision"], lot["reason"]) == (decision, reason)
+    assert week["mode_return_screen_gaps"] == []
+    if decision in {"keep", "cash"}:
+        assert (lot["mode_return_raw"], lot["mode_state_window"], lot["mode_evidence_latest_date"]) == (
+            value, window, latest)
+    if decision != "keep":
+        assert f"{DAY} 000001.XSHE（1000 股）" in "\n".join(reserve.render(week))
+
+
+def test_signed_buys_survive_independent_capture_gap_and_unbound_inputs_stay_unknown(tmp_path):
+    files(tmp_path, mode_evidence=dict(mode_return_raw=0, mode_evidence_latest_date="2026-11-27", mode_state_window=5))
+    contents = {str(p.relative_to(tmp_path)): p.read_bytes() for p in reserve.source_paths(tmp_path,AS_OF)}
+    contents.pop(next(k for k in contents if "paper-opening-high" in k))
+    day = reserve.observe_day(contents, DAY)
+    assert day["status"] == "gap"
+    assert day["mode_return_lots"][0]["decision"] == "cash"
+    key = next(k for k in contents if k.endswith("snapshot.jsonl"))
+    contents[key] += b"\n"
+    week = reserve.weekly(contents, AS_OF)
+    assert week["sessions"][0]["status"] == "gap"
+    assert week["mode_return_lots"][0]["reason"] == "unverified_snapshot"
+    contents.pop(str(consumption_path(Path(), DAY, reserve.PICK).with_suffix(".result.json")))
+    week = reserve.weekly(contents, AS_OF)
+    assert week["mode_return_lots"] == [] and week["mode_return_screen_gaps"][0]["day"] == DAY
+
+
+@pytest.mark.parametrize(("qty", "reason"), [(1100, "unverified_approved_shares"),
+                                             (0, "invalid_terminal_shares"), (10.5, "invalid_terminal_shares")])
+def test_quantity_inconsistent_with_signed_approval_cannot_trigger_cash(tmp_path, qty, reason):
+    files(tmp_path, mode_evidence=dict(mode_return_raw=-1, mode_evidence_latest_date="2026-11-27", mode_state_window=5))
+    contents = {str(p.relative_to(tmp_path)): p.read_bytes() for p in reserve.source_paths(tmp_path, AS_OF)}
+    path = str(consumption_path(Path(), DAY, reserve.PICK).with_suffix(".result.json"))
+    result = json.loads(contents[path])
+    result["entries"][0]["shares"] = qty
+    del result["receipt_sha256"]
+    contents[path] = json.dumps(signed(result)).encode()
+    day = reserve.observe_day(contents, DAY)
+    assert day["status"] == "gap"
+    lot, = day["mode_return_lots"]
+    assert (lot["decision"], lot["reason"]) == ("unknown", reason)
 
 
 def posted(root, status="closed", scale=1):

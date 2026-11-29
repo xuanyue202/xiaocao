@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from xiaocao.research import paper_reserve_coverage
+from xiaocao.research import breakout_coverage, paper_reserve_coverage
 from xiaocao.research import guards
 from xiaocao.research import eod_feedback
 from xiaocao.research.paper_fill_evidence import WINDOW_BASES, classify_paper_fill as _fill_class
@@ -163,16 +163,18 @@ def _peer_source_paths(root: Path, as_of: dt.date):
     calendar = local(live / 'book_t_v2_trading_calendar.json')
     if calendar:
         coverage = obj(calendar)
-        dates = coverage.get('open_dates')
-        if (coverage.get('source') == 'p-xcapi' and isinstance(dates, list) and dates
-                and all(isinstance(d, str) and _date(d) == d <= as_of.isoformat() for d in dates)
-                and dates == sorted(set(dates)) and dates[-1] == coverage.get('as_of')):
+        dates = breakout_coverage.open_dates(coverage, as_of)
+        if dates:
             yield calendar
             if dates[0] < days[0] <= dates[-1]:
                 prior = [d for d in dates if d < days[0]][-1:]
     for day in [*prior, *days]:
         ready = local(live / f'recommend_source_readiness_{day}.json')
         commit = local(live / f'morning_bundle_commit_{day}.json')
+        if day in days:
+            publication = local(live / f'morning_bundle_ready_{day}.json')
+            if publication:
+                yield publication
         receipts = []
         if ready:
             yield ready
@@ -865,6 +867,7 @@ def build_weekly_evidence(root: Path, *, as_of: dt.date, snapshot_dir: Path | No
         paper_fill_audit=_fill_audit(contents, as_of), accounting_observations=accounting,
         production_observations=build_production_observations(contents, as_of=as_of),
         entry_cycle_review=observe_entry_cycle(contents, as_of),
+        breakout_rank_coverage=breakout_coverage.weekly(contents, as_of, _forward_current),
         pause_and_hold_review=observe_pause_and_hold(contents, as_of),
         paper_reserve_coverage=paper_reserve_coverage.weekly(contents, as_of),
         day_limit_pair=observe_day_pair(contents, as_of),
@@ -969,6 +972,7 @@ def render_weekly_evidence(report: dict, *, include_exploration_proposals: bool 
     elif day_pair.get("status") in ("invalid", "registered"):
         lines.append(f"APP 同限价 DAY 影子状态 {day_pair['status']}，{day_pair.get('reason', '等待首次自然收盘')}。")
     lines.extend(paper_reserve_coverage.render(report.get("paper_reserve_coverage")))
+    lines.extend(breakout_coverage.render(report.get("breakout_rank_coverage")))
     risk_review = report.get("pause_and_hold_review", {})
     if risk_review.get("status") in ("captured", "gap"):
         lines += ["", "### Paper 暂停与 APP 尾盘强持的同资金观察", "",
