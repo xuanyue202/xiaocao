@@ -1,0 +1,416 @@
+"""Read-only weekly audit of priority seats, opening cost coverage, and Paper B allocation."""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import math
+from decimal import Decimal, ROUND_HALF_UP
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from xiaocao.kol.publication import canonical_sha256
+from xiaocao.live.book_b_workflow import eligible_buy_rows
+from xiaocao.live.kol_policy import decision_sha256
+from xiaocao.live.morning_bundle import snapshot_rows
+from xiaocao.live.paper_decision_support import consumption_path
+from xiaocao.live.trading_runner import frozen_rows_digest
+
+START = dt.date(2026, 11, 30)
+LIVE = Path("output/live")
+CLOSED = Path("output/research/entry_clock_forward/closed_sessions")
+PICK = "mode_exec_star"
+OWNER = "xiaocao-daily-morning-execution"
+
+
+def _days(start, as_of):
+    return [(start + dt.timedelta(days=i)).isoformat() for i in range((as_of - start).days + 1)
+            if (start + dt.timedelta(days=i)).weekday() < 5]
+
+
+def _week(as_of):
+    return _days(max(START, as_of - dt.timedelta(days=as_of.weekday())), as_of)
+
+
+def source_paths(root: Path, as_of: dt.date):
+    """Carry old funded dates forward; a small signed terminal indexes prior sessions."""
+    current = set(_week(as_of))
+    for day in _days(START, as_of):
+        claim = consumption_path(root, day, PICK)
+        terminal = claim.with_suffix(".result.json")
+        for path in (claim, terminal, root / CLOSED / f"{day}.json"):
+            if path.is_file():
+                yield path
+        if day not in current:
+            try:
+                if not json.loads(terminal.read_bytes())["entries"]:
+                    continue
+            except (OSError, ValueError, TypeError, KeyError):
+                continue  # Frozen terminal validation below reports unknown coverage.
+        consumer = root / LIVE / "morning_consumers" / f"paper-{day}.json"
+        if consumer.is_file():
+            yield consumer
+        yield from (root / LIVE / "morning_bundles" / day).glob("*/original/snapshot.jsonl")
+        for capture in (root / LIVE / "auto/runs").glob(f"{day.replace('-', '')}T*/paper-opening-high-{day}.json"):
+            yield capture
+            manifest = capture.parent / "manifest.json"
+            if manifest.is_file():
+                yield manifest
+
+
+def _require(test, reason):
+    if not test:
+        raise ValueError(reason)
+
+
+def _bound(row, field="receipt_sha256", hash_fn=decision_sha256):
+    _require(row[field] == hash_fn({k: v for k, v in row.items() if k != field}), "原件内部校验失败")
+    return row
+
+
+def _index(rows, field="code"):
+    values = {r[field]: r for r in rows}
+    _require(len(values) == len(rows), "证券记录重复")
+    return values
+
+
+def _weight(value):
+    _require(type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1, "仓位字段无效")
+    return value
+
+
+def _shares(value):
+    _require(type(value) is int and value >= 0 and value % 100 == 0, "股数字段无效")
+    return value
+
+
+def _original_terminal(load, day):
+    path = consumption_path(Path(), day, PICK)
+    claim = _bound(load(path))
+    result = _bound(load(path.with_suffix(".result.json")))
+    _require(claim["schema_version"] == "paper-policy-consumption.v1"
+             and result["schema_version"] == "paper-policy-result.v1"
+             and all((r["date"], r["runtime"], r["book"], r["pick"]) == (day, "paper", "B", PICK)
+                     for r in (claim, result)) and result["consumption_sha256"] == claim["receipt_sha256"],
+             "分配和买入终端绑定不符")
+    entries = _index(result["entries"])
+    _require(len(entries) == result["buy_count"] and result["status"] in {
+        "bought", "no_buy", "source_blocked", "bought_source_blocked"}
+        and bool(entries) == result["status"].startswith("bought"), "原消费终端成交数量不一致")
+    return claim, result, entries
+
+
+def observe_day(contents: dict[str, bytes], day: str) -> dict:
+    refs = {}
+
+    def raw(path):
+        key = str(path)
+        value = contents[key]
+        refs[key] = hashlib.sha256(value).hexdigest()
+        return value
+
+    def load(path):
+        return json.loads(raw(path))
+
+    try:
+        calendar = CLOSED / f"{day}.json"
+        if str(calendar) in contents:
+            cp = consumption_path(Path(), day, PICK)
+            _require(all(str(p) not in contents for p in (cp, cp.with_suffix(".result.json"))), "休市证明与当日消费冲突")
+            closed = load(calendar)
+            _require(closed["day"] == day and closed["exchange"] == "SSE" and closed["closed_rows"]
+                     and all(str(r.get("calDate") or r.get("tradeDate")).replace("-", "") == day.replace("-", "")
+                             and str(r.get("isOpen")).lower() in {"0", "false"} for r in closed["closed_rows"]),
+                     "休市回执不完整")
+            return {"day": day, "status": "exchange_closed", "sources": refs}
+
+        consumer = load(LIVE / "morning_consumers" / f"paper-{day}.json")
+        published = dt.datetime.fromisoformat(consumer["published_at"])
+        _require(consumer["market_date"] == day and consumer["status"] == "ready" and published.tzinfo
+                 and published.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat() == day
+                 and published.astimezone(ZoneInfo("Asia/Shanghai")).time() < dt.time(9, 30),
+                 "盘前消费时点缺证")
+        original = Path(consumer["snapshot_path"])
+        rel = LIVE / "morning_bundles" / day / original.parent.parent.name / "original/snapshot.jsonl"
+        _require(original.parts[-len(rel.parts):] == rel.parts, "快照路径与会话不符")
+        data = raw(rel)
+        signals = snapshot_rows(data, day)
+        _require(refs[str(rel)] == consumer["snapshot_raw_sha256"] and len(signals) == consumer["snapshot_row_count"]
+                 and frozen_rows_digest(signals) == consumer["snapshot_sha256"], "快照与盘前消费摘要不符")
+        frozen = _index([s for s in signals if s.get("book") == "B" and s.get("is_live") is True])
+        stars = {s["code"] for s in eligible_buy_rows(list(frozen.values()))}
+        claim, result, entries = _original_terminal(load, day)
+        _require(claim["snapshot_sha256"] == consumer["snapshot_raw_sha256"], "策略消费与盘前快照不符")
+        adj = _bound(claim["strategy_adjudication"])
+        _require(adj["schema_version"] == "book-b-adjudication.v1" and adj["runtime"] == "paper" and adj["book"] == "B" and adj["input_coverage"] == "complete_frozen_batch"
+                 and adj["allocation_adapter"] == "ranked_eligible_reserve_pool_then_board_lots"
+                 and set(adj["baseline_codes"]) == stars
+                 and all(adj["freeze"][k] == consumer[k] for k in ("market_date", "strategy_run_id", "strategy_sha",
+                          "snapshot_sha256", "snapshot_raw_sha256", "snapshot_row_count", "checkpoint_sha256")),
+                 "原始策略判断与快照不符")
+        priority = set(adj["strategy_codes"])
+        slots = _index(claim["slots"])
+        _require(entries.keys() <= slots.keys()
+                 and set(claim["baseline_codes"]) == slots.keys()
+                 and priority | slots.keys() <= frozen.keys(), "分配席位或成交分母不一致")
+        files = [p for p in contents if Path(p).match(f"{LIVE}/auto/runs/*/paper-opening-high-{day}.json")]
+        _require(len(files) == 1, "首分钟采价原件缺失或重复")
+        capture_path = Path(files[0])
+        capture = _bound(load(capture_path), "sha256", canonical_sha256)
+        run = load(capture_path.parent / "manifest.json")
+        binding = capture["binding"]
+        _require(run["automation"] == "morning-execute" and run["market_date"] == day and run["run_id"] == capture_path.parent.name
+                 and run["automation_id"] == binding["automation_id"] == OWNER and run["thread_id"] == binding["thread_id"]
+                 and binding["thread_id"] and Path(binding["run_dir"]).name == run["run_id"]
+                 and binding["checkpoint_sha256"] == consumer["checkpoint_sha256"]
+                 and binding["snapshot_raw_sha256"] == consumer["snapshot_raw_sha256"]
+                 and capture["date"] == day and capture["schema_version"] == "paper-opening-high-capture.v1"
+                 and capture["adjudication_sha256"] == adj["receipt_sha256"], "首分钟采价与原消费进程不符")
+        proofs = capture["proofs"]
+        captured = set(proofs)
+        _require(all(p["binding"] == binding and set(p["request"]["codes"].split(",")) == captured
+                     for p in proofs.values()), "采价计划证券与原始请求不符")
+        _require(captured <= frozen.keys() and slots.keys() <= captured and capture["observation_status"]
+                 == ("eligible_cost_capture" if captured else "no_eligible_candidate"), "首分钟采价名单不一致")
+
+        seats = []
+        for code in sorted(stars | priority | slots.keys()):
+            s = frozen[code]
+            slot = slots.get(code)
+            original_weight = s.get("mode_exec_target_weight")
+            weight = _weight(original_weight) if code in stars or original_weight is not None else None
+            allocated = _weight(slot["baseline_target_weight"]) if slot else None
+            approved = _shares(slot["final_shares"]) if slot else 0
+            bought = _shares(entries[code]["shares"]) if code in entries else 0
+            _require(bought <= approved, "成交量超出批准股数")
+            seats.append({"code": code, "name": s.get("name"), "mode": s.get("mode"),
+                          "raw_candidate_rank": s.get("mode_exec_candidate_rank"), "original_star": code in stars,
+                          "consumer_priority": code in priority, "in_cost_capture_list": code in captured,
+                          "frozen_target_weight": weight, "allocated_target_weight_before_risk": allocated,
+                          "allocated_shares_before_risk": _shares(slot["baseline_shares"]) if slot else 0,
+                          "approved_shares": approved, "paper_bought_shares": bought})
+        return {"day": day, "status": "source_blocked" if "source_blocked" in result["status"] else "observed",
+                "priority_count": len(priority), "capture_codes": sorted(captured), "seats": seats,
+                "priority_outside_capture": sorted(priority - captured),
+                "weight_increases": [r["code"] for r in seats if r["frozen_target_weight"] is not None
+                                     and r["allocated_target_weight_before_risk"] is not None
+                                     and r["allocated_target_weight_before_risk"] > r["frozen_target_weight"] + 1e-8],
+                "allocation_reason": claim.get("reason"), "terminal": result["status"], "sources": refs}
+    except (KeyError, ValueError, OSError, TypeError, AttributeError, ArithmeticError) as exc:
+        return {"day": day, "status": "gap", "reason": str(exc), "sources": refs}
+
+
+ERRORS = (KeyError, ValueError, OSError, TypeError, AttributeError, ArithmeticError)
+COST_BP = {"normal": 5, "stress": 15}
+
+
+def _number(value):
+    n = Decimal(str(value))
+    _require(n.is_finite(), "金额无效")
+    return n
+
+
+def _fen(amount):
+    return int((amount * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def _cash(gross, buy, bp):
+    if not gross:
+        return 0
+    fees = max(500, _fen(gross * Decimal(".0003"))) + _fen(gross * Decimal(".00001"))
+    impact = _fen(gross * bp / 10000)
+    return _fen(gross) + fees + impact if buy else _fen(gross) - fees - impact - _fen(gross * Decimal(".0005"))
+
+
+def _one(rows, message):
+    _require(len(rows) == 1, message)
+    return rows[0]
+
+
+def _posted(row, price_key, qty):
+    _require(_shares(row["shares"]) == qty, "原仓与分录股数不符")
+    gross, fee = _number(row["gross_notional"]), _number(row["fee"])
+    _require(gross > 0 and fee >= 0 and abs(gross / qty - _number(row[price_key])) <= Decimal(".00005"),
+             "原分录毛额、价格或手续费不符")
+    return gross, fee
+
+
+def _lot_economics(lot, pos, trades, day, as_of, seat, slot, entry, budget, scale):
+    code, qty = seat["code"], seat["paper_bought_shares"]
+    _require(lot["status"] in {"open", "closed"} and _shares(lot["shares"]) == qty, "持仓状态或股数不明")
+    end = lot.get("exit_date")
+    if lot["status"] == "closed":
+        _require(end and dt.date.fromisoformat(end) > dt.date.fromisoformat(day), "原仓退出日期不明")
+    else:
+        _require(not end, "未平仓记录含退出日期")
+    closed = bool(end and end <= as_of)
+    until = end if closed else as_of
+    # Sell rows have no original lot ID. A shared holding interval would make their attribution ambiguous.
+    for other in pos:
+        if other is not lot and other.get("book") == "B" and other.get("code") == code:
+            _require(other["entry_date"] > until or (other.get("exit_date") and other["exit_date"] < day),
+                     "同一证券持仓区间交叠，无法唯一归属")
+    moves = [t for t in trades if t.get("book") == "B" and t.get("code") == code and day <= t["date"] <= until]
+    buy = _one([t for t in moves if t["side"] == "BUY"], "买入分录缺失或重复")
+    _require(buy["date"] == day and buy["source"] == lot["source"] and
+             _number(buy["price"]) == _number(entry["price"]) == _number(lot["entry_price"]),
+             "原仓与签名终端买入不符")
+    gross, fee = _posted(buy, "price", qty)
+    _require(gross == _number(lot["gross_notional"]) == _number(slot["gross_notional"])
+             and fee == _number(lot["entry_fee"]) == _number(entry["entry_fee"]) == _number(slot["entry_fee"])
+             and gross + fee == _number(lot["entry_cash_out"]) == _number(entry["entry_cash_out"]) == _number(slot["entry_cash_out"]),
+             "分录、原仓和签名消费买入资金不符")
+    sold = [t for t in moves if t["side"] == "SELL"]
+    exit_gross = None
+    posted = {"entry_debit_cents": _fen(gross + fee), "entry_fee_cents": _fen(fee)}
+    if closed:
+        sell = _one(sold, "平仓卖出分录缺失或重复")
+        exit_gross, exit_fee = _posted(sell, "price", qty)
+        proceeds = exit_gross - exit_fee
+        _require(sell["date"] == end and _number(sell["price"]) == _number(lot["exit_price"])
+                 and exit_fee == _number(lot["exit_fee"]) and proceeds == _number(lot["exit_cash_in"])
+                 and proceeds - gross - fee == _number(lot["realized_pnl"]) == _number(sell["realized_pnl"]),
+                 "原仓与卖出分录资金不符")
+        posted.update(exit_credit_cents=_fen(proceeds), exit_fee_cents=_fen(exit_fee),
+                      net_pnl_cents=_fen(proceeds - gross - fee))
+    else:
+        _require(not sold, "原仓与卖出分录状态冲突")
+    costs = {}
+    for label, bp in COST_BP.items():
+        unit = gross / qty
+        baseline = min(seat["allocated_shares_before_risk"], int(budget / (100 * unit)) * 100)
+        while baseline and _cash(unit * baseline, True, bp) > _fen(budget):
+            baseline -= 100
+        # Paper applies the original scale to whole baseline lots and floors a second time.
+        capped = min(qty, math.floor(baseline * float(scale) / 100) * 100)
+        original_cash, capped_cash = _cash(gross, True, bp), _cash(unit * capped, True, bp)
+        path = {"original_shares": qty, "capped_shares": capped, "capped_shares_before_risk": baseline,
+                "original_debit_cents": original_cash,
+                "capped_debit_cents": capped_cash, "cash_retained_cents": original_cash - capped_cash}
+        if closed:
+            original_pnl = _cash(exit_gross, False, bp) - original_cash
+            capped_pnl = _cash(exit_gross * capped / qty, False, bp) - capped_cash
+            path.update(original_net_pnl_cents=original_pnl, capped_net_pnl_cents=capped_pnl,
+                        capped_minus_original_cents=capped_pnl - original_pnl)
+        costs[label] = path
+    return {"status": "closed" if closed else "open", "exit_date": end if closed else None, "posted": posted,
+            "frozen_budget_before_risk_cents": _fen(budget), "costs": costs}
+
+
+def _attribution(contents, sessions, as_of):
+    eligible = [(day, r) for day in sessions if day.get("priority_outside_capture") for r in day["seats"]
+                if r["paper_bought_shares"] and (r["code"] in day["weight_increases"] or r["frozen_target_weight"] is None)]
+    if not eligible:
+        return [], {}
+    ledgers, refs, error = [], {}, None
+    for name in ("positions.jsonl", "paper_trades.jsonl"):
+        path = str(LIVE / name)
+        try:
+            raw = contents[path]
+            refs[path] = hashlib.sha256(raw).hexdigest()
+            rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            _require(all(isinstance(r, dict) for r in rows), "账本格式错误")
+            ledgers.append(rows)
+        except ERRORS as exc:
+            error = str(exc)
+    events = []
+    for day, seat in eligible:
+        date, code = day["day"], seat["code"]
+        event = {"entry_date": date, "code": code, "name": seat["name"], "sources": day["sources"],
+                 "omitted_codes": day["priority_outside_capture"], "paper_bought_shares": seat["paper_bought_shares"],
+                 "frozen_target_weight": seat["frozen_target_weight"]}
+        try:
+            claim, _, entries = _original_terminal(lambda path: json.loads(contents[str(path)]), date)
+            slot = _index(claim["slots"])[code]
+            risk = _bound(claim["risk_receipt"])
+            value = risk["valuation"]
+            scale = _number(_weight(slot["effective_scale"]))
+            _require(seat["approved_shares"] == math.floor(seat["allocated_shares_before_risk"] * float(scale) / 100) * 100,
+                     "原审批股数与风控整手计算不符")
+            _require(slot["risk_receipt_sha256"] == risk["receipt_sha256"] and
+                     risk["account_id"] == value["account_id"] == "paper:B" and risk["book"] == "B"
+                     and risk["runtime"] == "paper" and value["account_equation_reconciled"] is True,
+                     "原资金及风控绑定缺证")
+            settled_nav = _number(value["initial_capital"]) + _number(value["realized_pnl"])
+            _require(settled_nav > 0, "原策略分配资金无效")
+            _require(seat["frozen_target_weight"] is not None, "已买席位的原冻结权重缺失")
+            frozen_weight = _number(seat["frozen_target_weight"])
+            final_weight = _number(seat["allocated_target_weight_before_risk"]) * scale
+            event.update(approved_target_weight=float(final_weight), original_scale=float(scale),
+                         original_settled_nav_cents=_fen(settled_nav))
+            _require(error is None, error)
+            positions, trades = ledgers
+            lot = _one([p for p in positions if (p.get("book"), p.get("source"), p.get("entry_date"), p.get("code"))
+                        == ("B", "auto:" + PICK, date, code)], "原账本持仓缺失或重复")
+            _require(abs(_number(lot["mode_exec_target_weight"]) - final_weight) <= Decimal("0.00000001"),
+                     "已入账权重与原审批不符")
+            event.update(_lot_economics(lot, positions, trades, date, as_of, seat, slot, entries[code],
+                                        settled_nav * frozen_weight, scale))
+        except ERRORS as exc:
+            event.update(status="gap", reason=str(exc))
+        events.append(event)
+    return events, refs
+
+
+def weekly(contents, as_of):
+    current = _week(as_of)
+    sessions, funded, gaps = [], [], []
+    for day in _days(START, as_of):
+        if day not in current and str(CLOSED / f"{day}.json") not in contents:
+            try:
+                _, _, entries = _original_terminal(lambda path: json.loads(contents[str(path)]), day)
+                if not entries:
+                    continue
+            except ERRORS as exc:
+                gaps.append({"day": day, "reason": str(exc)})
+                continue
+        observed = observe_day(contents, day)
+        if day in current:
+            sessions.append(observed)
+        if observed["status"] == "gap":
+            gaps.append({"day": day, "reason": observed["reason"]})
+        else:
+            funded.append(observed)
+    events, refs = _attribution(contents, funded, as_of.isoformat())
+    return {"sessions": sessions, "attribution_events": events, "event_screen_gaps": gaps, "ledger_sources": refs,
+            "first_session": START.isoformat(), "authority": 0}
+
+
+def render(report):
+    sessions = (report or {}).get("sessions", [])
+    if not sessions:
+        return []
+    lines = ["", "### Paper B 盘前席位、首分钟采价与集中度", ""]
+    for day in sessions:
+        if day["status"] == "gap":
+            lines.append(f"- {day['day']} 取证缺口 {day['reason']}。")
+        elif day["status"] == "exchange_closed":
+            lines.append(f"- {day['day']} 交易所休市。")
+        else:
+            omitted = "、".join(day["priority_outside_capture"]) or "无"
+            increases = []
+            for r in day["seats"]:
+                if r["code"] in day["weight_increases"]:
+                    increases.append(f"{r['name'] or r['code']} {r['frozen_target_weight']:.1%}→"
+                                     f"{r['allocated_target_weight_before_risk']:.1%}，实际买入 {r['paper_bought_shares']} 股")
+            lines.append(f"- {day['day']} 盘前消费优先 {day['priority_count']} 席，首分钟采价名单遗漏 {omitted}，"
+                         f"风控前目标权重增加 {'；'.join(increases) or '无'}。原终端 {day['terminal']}。")
+    events = report.get("attribution_events", [])
+    lines.append(f"- 自 {report.get('first_session', START.isoformat())} 跟踪漏席且实买加重的原仓，"
+                 f"共 {len(events)} 条待核或已核记录，另有 {len(report.get('event_screen_gaps', []))} 个日期筛查缺证。"
+                 "按原冻结权重及原风控封顶，每条独立核算余款留现金与原量的差额。")
+    for event in events:
+        who = f"{event['entry_date']} {event['name'] or event['code']}"
+        if event["status"] == "gap":
+            lines.append(f"- {who} 原仓归因缺证 {event['reason']}。")
+            continue
+        values = []
+        for label, cost in event["costs"].items():
+            text = (f"{'正常' if label == 'normal' else '压力'} {cost['original_shares']}→{cost['capped_shares']} 股，"
+                    f"余款 {cost['cash_retained_cents']/100:,.2f} 元")
+            if event["status"] == "closed":
+                text += f"，封顶相对原量净差 {cost['capped_minus_original_cents']/100:+,.2f} 元"
+            values.append(text)
+        end = f"原仓 {event['exit_date']} 平仓" if event["status"] == "closed" else "原仓仍在跟踪"
+        lines.append(f"- {who} {end}。{'；'.join(values)}。")
+    return lines

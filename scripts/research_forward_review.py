@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from pathlib import Path
 import json
 import subprocess
@@ -57,6 +56,8 @@ def clock_lots(state):
                         continue
                     lot["sold"] += e["shares"]
                     lot["pnl"] += e["pnl"]
+                    if lot["sold"] == lot["bought"]:
+                        lot["settled_on"] = d
     return lots, unresolved
 
 
@@ -112,21 +113,91 @@ def observations(study, dates, clock_lot, cycle):
 
 
 def diagnostics(rows, dates):
-    by_day = defaultdict(int)
-    for row in rows:
-        by_day[row["day"]] += row["strat_cents"] - row["base_cents"]
-    values = [by_day[d] for d in dates]
+    by_day = {r["day"]: r for r in rows}
+    if len(by_day) != len(rows) or dates != sorted(by_day):
+        raise ValueError("incomplete or duplicated matched opportunity days")
+    profits = [(by_day[d]["strat_cents"], by_day[d]["base_cents"]) for d in dates]
+    values = [challenger - control for challenger, control in profits]
+    positive_differences = sum(max(v, 0) for v in values)
+    best = max(values, default=None)
     mid = len(values) // 2
     return dict(
         opportunity_days=len(rows),
         funded_days=sum(r["funded"] for r in rows),
+        confirmed_tie_days=values.count(0),
         contrast_days=sum(v != 0 for v in values),
         net_yuan=sum(values) / 100 if values else None,
-        ex_best_yuan=(sum(values) - max(values)) / 100 if len(values) > 1 else None,
+        best_relative_day=dates[values.index(best)] if best is not None else None,
+        best_day_difference_yuan=best / 100 if best is not None else None,
+        best_share_of_positive_differences_pct=100 * best / positive_differences if positive_differences else None,
+        ex_best_yuan=(sum(values) - best) / 100 if len(values) > 1 else None,
         train_yuan=sum(values[:mid]) / 100 if mid else None,
         test_yuan=sum(values[mid:]) / 100 if mid else None,
-        challenger_net_yuan=sum(r["strat_cents"] for r in rows) / 100 if rows else None,
+        challenger_net_yuan=sum(a for a, _ in profits) / 100 if profits else None,
+        control_net_yuan=sum(b for _, b in profits) / 100 if profits else None,
+        # The two signed terms telescope to the paired net difference, including
+        # dates when one arm loses and the other earns money.
+        positive_profit_difference_yuan=sum(max(a, 0) - max(b, 0) for a, b in profits) / 100 if profits else None,
+        losses_avoided_yuan=sum(min(a, 0) - min(b, 0) for a, b in profits) / 100 if profits else None,
     )
+
+
+ECONOMIC_CHECKS = ("net_yuan", "ex_best_yuan", "train_yuan", "test_yuan", "challenger_net_yuan")
+
+
+def economic_shortfalls(comparisons):
+    return {
+        name: [key for key in ECONOMIC_CHECKS if diagnostic[key] is None or diagnostic[key] <= 0]
+        for name, diagnostic in comparisons.items()
+    }
+
+
+def settlement_evidence(study, comparisons, lots, cycle, clock_report, relay_report):
+    """An unknown earlier cash flow can change quantities in every later funded cohort."""
+    arm, _ = STUDIES[study]
+    evidence = {}
+    for comparison, rows in comparisons.items():
+        cost, control = comparison.split("/")
+        names = {f"{arm}/{cost}", f"{control}/{cost}"}
+        if study == "relay":
+            gaps = list(relay_report["funded_gaps"])
+            gaps += [d for d, event in cycle["days"].items() if event.get("decision", {}).get("status") == "gap"]
+        else:
+            gaps = [value[0] for name, value in clock_report["first_unpriced_path_event"].items() if name in names]
+        first_gap = min(gaps, default=None)
+        settlements = {}
+        for row in rows:
+            day = row["day"]
+            if study == "relay":
+                settled = cycle["days"][day].get("matured_on")
+                if not row["funded"] and settled is None:
+                    settled = day
+            else:
+                exits = [lot.get("settled_on") for (entry, name, _), lot in lots.items()
+                         if entry == day and name in names]
+                settled = max(exits, default=day) if all(exits) else None
+            settlements[day] = settled
+        evidence[comparison] = (first_gap, settlements)
+    return evidence
+
+
+def confirmed_economics(rows, first_gap, settlements):
+    confirmed, conditional = [], []
+    for row in rows:
+        end = settlements[row["day"]]
+        if end is not None and end >= row["day"] and (first_gap is None or end < first_gap):
+            confirmed.append(row)
+        else:
+            conditional.append(row)
+    summary = diagnostics(confirmed, [row["day"] for row in confirmed])
+    summary["first_unpriced_cashflow"] = first_gap if conditional else None
+    summary["conditional_model"] = {
+        "dates": [r["day"] for r in conditional],
+        "challenger_net_yuan": sum(r["strat_cents"] for r in conditional) / 100 if conditional else None,
+        "control_net_yuan": sum(r["base_cents"] for r in conditional) / 100 if conditional else None,
+        "net_yuan": sum(r["strat_cents"] - r["base_cents"] for r in conditional) / 100 if conditional else None,
+    }
+    return summary
 
 
 def formal_run(book, study, comparison, rows):
@@ -239,6 +310,8 @@ def publish_review(book, day, clock, old, cycle, publish=False):
         dates = fixed["dates"] if fixed else all_dates[:40]
         all_rows = observations(study, all_dates, lots, cycle)
 
+        bounds = settlement_evidence(study, all_rows, lots, cycle, old, cr)
+
         def horizon(window):
             wanted = set(window)
             selected = {
@@ -246,10 +319,16 @@ def publish_review(book, day, clock, old, cycle, publish=False):
                 for k, values in all_rows.items()
             }
             return selected, {
-                k: diagnostics(values, window) for k, values in selected.items()
+                k: confirmed_economics(values, *bounds[k]) for k, values in selected.items()
             }
 
-        rows, diag = horizon(dates) if not fixed else ({}, fixed["comparisons"])
+        rows, diag = horizon(dates)
+        # Keep the registered gate and its original model panel intact. New
+        # economic reporting above separates source-confirmed and conditional money.
+        gate_fields = (*ECONOMIC_CHECKS, "opportunity_days", "funded_days", "contrast_days")
+        gate_diag = (fixed["comparisons"] if fixed else
+                     {k: {key: value for key, value in diagnostics(v, dates).items() if key in gate_fields}
+                      for k, v in rows.items()})
         post_dates = [d for d in all_dates if d not in dates]
         cumulative = horizon(all_dates)[1]
         recent = horizon(all_dates[-20:])[1]
@@ -281,6 +360,17 @@ def publish_review(book, day, clock, old, cycle, publish=False):
             frequency_check_due=len((cycle if relay else clock)["days"]) >= 20
             and n < 20,
         )
+        relevant_arms = {name + "/" + cost for name in (arm, *controls) for cost in COSTS}
+        if relay:
+            open_entries = {lot["entry"] for name in relevant_arms for lot in cycle["accounts"][name]["lots"]}
+            source_gaps = sorted(cr["gaps"])
+        else:
+            open_entries = {entry_day for (entry_day, name, _), lot in lots.items()
+                            if name in relevant_arms and lot["sold"] < lot["bought"]}
+            relevant_phases = {"0945", "0946", "1500"} if study == "cold" else {"0931", "0946", "1500"}
+            source_gaps = sorted(d for d, phases in old["coverage_gaps"].items() if relevant_phases.intersection(phases))
+        record["open_funded_entry_dates"] = sorted(open_entries)
+        record["source_gap_dates"] = source_gaps
         current_risk = []
         if relay:
             if len(cr["gaps"]) > 0.10 * len(cycle["days"]):
@@ -296,17 +386,9 @@ def publish_review(book, day, clock, old, cycle, publish=False):
             current_risk.append("stress_drawdown")
         if fixed is None and n >= 40 and publish:
             blockers = []
-            for k, v in diag.items():
-                if not all(
-                    v[x] is not None and v[x] > 0
-                    for x in (
-                        "net_yuan",
-                        "ex_best_yuan",
-                        "train_yuan",
-                        "test_yuan",
-                        "challenger_net_yuan",
-                    )
-                ):
+            shortfalls = economic_shortfalls(gate_diag)
+            for k, v in gate_diag.items():
+                if shortfalls[k]:
                     blockers.append(k + "/economics")
                 if v["contrast_days"] < 8:
                     blockers.append(k + "/contrast_count")
@@ -330,7 +412,7 @@ def publish_review(book, day, clock, old, cycle, publish=False):
                 blockers=blockers,
                 manifests=runs,
                 stress_drawdown_limit_pct=dd_ceiling,
-                comparisons=diag,
+                comparisons=gate_diag,
                 decision="retain_shadow_or_retire"
                 if blockers
                 else "app_pilot_review_due",
@@ -345,9 +427,25 @@ def publish_review(book, day, clock, old, cycle, publish=False):
             ):
                 current_risk.append("stress_drawdown")
             record["fixed_decision"] = fixed
+            record["fixed_economic_shortfalls"] = {k: v for k, v in economic_shortfalls(fixed["comparisons"]).items() if v}
+            # Read the first new cohort, regardless of performance. Old entry
+            # days that settled after the original decision are not new trials.
+            fresh = [d for d in all_dates if d > fixed["as_of"]][:20]
+            if fixed["decision"] == "retain_shadow_or_retire" and len(fresh) == 20:
+                comparisons = horizon(fresh)[1]
+                exits = [dates_by_entry[d] for _, dates_by_entry in bounds.values() for d in fresh]
+                through = max((d for d in exits if d is not None), default=fresh[-1])
+                uncertain = any(v["conditional_model"]["dates"] for v in comparisons.values())
+                unsettled = sorted(d for d in open_entries if fixed["as_of"] < d <= fresh[-1])
+                gaps = [d for d in source_gaps if fixed["as_of"] < d <= through]
+                record["post_decision_review"] = {
+                    "stage": "reconcile_sources" if gaps or uncertain or unsettled else "human_research_review_due",
+                    "authority": 0, "dates": fresh, "last_recorded_exit": through, "comparisons": comparisons,
+                    "source_gap_dates": gaps, "pending_entry_dates": unsettled,
+                }
             if len(post_dates) >= 20 and any(
-                v["net_yuan"] <= 0 or v["challenger_net_yuan"] <= 0
-                for v in horizon(post_dates[-20:])[1].values()
+                sum(r["strat_cents"] - r["base_cents"] for r in v) <= 0 or sum(r["strat_cents"] for r in v) <= 0
+                for v in horizon(post_dates[-20:])[0].values()
             ):
                 current_risk.append("recent_settled_economics")
             record["stage"] = (

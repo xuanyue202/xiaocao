@@ -19,7 +19,7 @@ D2 = "2026-12-01"
 def observations(day, vol):
     codes = [lot[0] for lot in f.LEGACY.values()]
     points = {c: {"trade": 20, "vol": vol} for c in codes}
-    guards = {c: {"down": 17, "bid_shares": 0, "quote_at": day+"T15:00:00+08:00"} for c in codes}
+    guards = {c: {"code": c, "upper": 23, "down": 17, "bid_price": 0, "bid_shares": 0, "quote_at": day+"T15:00:00+08:00"} for c in codes}
     return points, guards
 
 
@@ -164,3 +164,31 @@ def test_single_signal_counts_prior_to_original_order_and_still_needs_uniform_co
     with pytest.raises(ValueError,match="uniform-half"):
         f._no_opportunities("batch_paper",{"no_opportunity":"test","sessions":[DAY]},
                             {path:file},{},dt.date.fromisoformat(DAY))
+
+def test_historical_strict_exit_and_legacy_reconstruction_remain_distinct():
+    pts, guards = observations(DAY, 1_000_000)
+    for code, guard in guards.items():
+        guard.update(down=20, upper=21, bid_price=0, bid_shares=300)
+    new = f.historical_observation(None, DAY, pts, guards, [])
+    assert new['closing_evidence_version'] == 2
+    for leg in new['lots']['kelai'].values():
+        assert leg['first_gap']['day'] == DAY and not leg['sales']
+    # Older signed executions retain their original interpretation in the read-only verifier.
+    legacy = f.historical_observation(None, DAY, pts, guards, [], evidence_version=1)
+    assert 'closing_evidence_version' not in legacy
+    assert legacy['lots']['kelai']['normal']['sales'][0]['shares'] == 300
+
+
+def test_legacy_jindan_cost_remains_a_cash_charge_at_the_price_floor():
+    quotes, guards = observations(DAY, 1_000_000)
+    code = f.LEGACY["jindan"][0]
+    guards[code].update(down=20, upper=24, bid_price=20, bid_shares=400)
+    current = f.historical_observation(None, DAY, quotes, guards, [])
+    previous = f.historical_observation(None, DAY, quotes, guards, [], evidence_version=1)
+    for cost in ("normal", "stress"):
+        sale = current["lots"]["jindan"][cost]["sales"][0]
+        legacy = previous["lots"]["jindan"][cost]["sales"][0]
+        assert sale["price"] == 20 and sale["shares"] == 400 and sale["fee_cents"] == 80
+        assert sale["impact_cents"] == (1600 if cost == "stress" else 0)
+        assert sale["proceeds_cents"] == legacy["proceeds_cents"]
+        assert sale["proceeds_cents"] + sale["impact_cents"] + sale["fee_cents"] == 800_000

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+from copy import deepcopy
 import json
-import math
 
 import research_relay_walkdown as walkdown
-from research_forward_quotes import at, close_guard, now, wait_until
+from research_forward_quotes import at, close_guard, minute_point, now, wait_until
 from research_relay_cycle import encode, sha
 from xiaocao.api.client import XiaocaoClient
 from xiaocao.live.book_b_live_morning import (
@@ -19,7 +19,7 @@ from xiaocao.live import entry_clock_pilot as pilot
 from xiaocao.live.morning_bundle import inspect_bundle, snapshot_rows
 from xiaocao.live.trading_execution import ExecutionStore
 from xiaocao.research import strategy_followup
-from xiaocao.research.entry_clock import COSTS, cash_effect, enter, new_accounts, settle
+from xiaocao.research.entry_clock import COSTS, ClosingMarket, cash_effect, enter, new_accounts, settle
 from xiaocao.utils.atomic_files import atomic_write
 
 CAPITAL = 300_000  # cents
@@ -153,16 +153,10 @@ def source_points(client, code, day):
             or t not in MINUTES
         ):
             continue
-        price, vol = float(row["trade"]), float(row["vol"])
-        if (
-            t in values
-            or not math.isfinite(price)
-            or not math.isfinite(vol)
-            or price <= 0
-            or vol < 0
-        ):
+        point = minute_point(row)
+        if t in values or point is None:
             raise ValueError("invalid_minute:" + code + ":" + t)
-        values[t] = {"trade": price, "vol": vol}
+        values[t] = point
     return values
 
 
@@ -393,9 +387,9 @@ def actual_child(state, assigned_day, doc):
     }
 
 
-def observe_splits(root, live, day, prior, candidate, points, close, guards):
+def observe_splits(root, live, day, prior, candidate, points, close, guards, *, missing=()):
     state = live / "book_b_live_execution"
-    trials = dict((prior or {}).get("split_trials", {}))
+    trials = deepcopy((prior or {}).get("split_trials", {}))
     assignment = pilot.load_assignment(state, day)
     if assignment:
         doc, _, _ = assignment
@@ -441,7 +435,14 @@ def observe_splits(root, live, day, prior, candidate, points, close, guards):
         if trial["assignment"] != doc["sha256"]:
             raise ValueError("split_observation_changed")
         for cost, account in trial["arms"].items():
-            settle(account, day, close, guards, COSTS[cost])
+            missed_exits = [d for d in missing if trade_day < d < day and
+                            any(lot["entry"] < d for lot in account["lots"])]
+            events = settle(account, day, close, guards, COSTS[cost])
+            if day > trade_day and any(e["status"] in ("close_missing", "sell_guard_missing") for e in events):
+                missed_exits.append(day)
+            if missed_exits:
+                gaps = trial.setdefault("exit_gaps", {}).get(cost, [])
+                trial["exit_gaps"][cost] = sorted(set(gaps).union(missed_exits))
         try:
             from xiaocao.research import split_evidence
 
@@ -496,6 +497,7 @@ def observe_splits(root, live, day, prior, candidate, points, close, guards):
                     actual_net is not None
                     and not account["lots"]
                     and entry["status"] != "gap"
+                    and not trial.get("exit_gaps", {}).get(cost)
                 )
                 else None
             )
@@ -669,25 +671,26 @@ def close_session(root, live, day, sessions, registration, morning, client):
     points = {}
     guards = {}
     effects = {}
+    quote_errors = {}
     for code in codes:
         try:
             points[code] = source_points(client, code, day)
-            if code in held | pilot_held | relay_held:
-                guard = close_guard(client, code, day)
-                mark = points[code].get("1500")
-                if (
-                    guard
-                    and mark
-                    and (
-                        mark["trade"] > guard["down"] or guard["bid_shares"] is not None
-                    )
-                ):
-                    guards[code] = guard
+            guard = close_guard(client, code, day)
+            if guard:
+                guards[code] = guard
         except Exception as exc:
+            quote_errors[code] = gap(exc)["reason"]
             if code in held or (cand and code == cand["code"]):
-                local.append(code + "/" + gap(exc)["reason"])
+                local.append(code + "/" + quote_errors[code])
     closing = {c: pts["1500"] for c, pts in points.items() if "1500" in pts}
-    if any(c not in closing for c in held):
+    valid_marks = {}
+    for code, point in closing.items():
+        try:
+            ClosingMarket.from_evidence(code, day, point, guards.get(code))
+        except ValueError:
+            continue
+        valid_marks[code] = point
+    if any(c not in valid_marks for c in held):
         local.append("missing_funded_mark")
     for name, account in accounts.items():
         start, cost = name.split("/")
@@ -724,7 +727,7 @@ def close_session(root, live, day, sessions, registration, morning, client):
                 }
         except Exception as exc:
             actual = gap(exc)
-    splits = observe_splits(root, live, day, prior, cand, points, closing, guards)
+    splits = observe_splits(root, live, day, prior, cand, points, closing, guards, missing=missing)
     if local:
         gaps.append(day)
     result = dict(
@@ -741,7 +744,7 @@ def close_session(root, live, day, sessions, registration, morning, client):
         original_app_readback=actual,
         split_trials=splits,
         relay_walkdown=walkdown.close(root, day, previous_relay, closing, guards),
-        split_risk=split_risk(splits, closing, prior, missing, day),
+        split_risk=split_risk(splits, valid_marks, prior, missing, day),
         session_gaps=sorted(set(local)),
         historical_gaps=sorted(set(gaps)),
         net_yuan={
@@ -755,12 +758,16 @@ def close_session(root, live, day, sessions, registration, morning, client):
         old_closes, old_guards, quote_gaps = {}, {}, {}
         for code in sorted(held_over):
             try:
-                marks = points.get(code)
-                if marks is None:
+                if code in codes:
+                    if code in quote_errors:
+                        quote_gaps[code] = quote_errors[code]
+                    marks = points.get(code, {})
+                    guard = guards.get(code)
+                else:
                     marks = source_points(client, code, day)
+                    guard = close_guard(client, code, day)
                 if "1500" in marks:
                     old_closes[code] = marks["1500"]
-                guard = guards.get(code) or close_guard(client, code, day)
                 if guard:
                     old_guards[code] = guard
             except Exception as exc:

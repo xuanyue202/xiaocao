@@ -39,7 +39,7 @@ def test_overlap_t1_hash_bound_weekly_and_missing_session(tmp_path, monkeypatch)
     root.mkdir()
     monkeypatch.setattr(pair, "source_points", lambda *args: prices("0935"))
     monkeypatch.setattr(
-        pair, "close_guard", lambda *args: {"down": 8, "bid_shares": 1e5}
+        pair, "close_guard", lambda _, c, d: {"code": c, "quote_at": d+"T15:00:00+08:00", "down": 8, "upper": 12, "bid_shares": 1e5}
     )
 
     def sealed(day):
@@ -313,7 +313,7 @@ def test_separate_actual_child_savings_and_late_fee_proof(tmp_path, monkeypatch)
         None,
         {},
         {early.code: {"trade": 10, "vol": 100000}},
-        {early.code: {"down": 8, "bid_shares": 1000}},
+        {early.code: {"code": early.code, "quote_at": NEXT+"T15:00:00+08:00", "down": 8, "upper": 12, "bid_shares": 1000}},
     )
     assert later[DAY]["entry_saving_yuan"]["normal"] == round(
         item["entries"]["normal"]["basis"] / 100 - 961.5, 2
@@ -321,6 +321,16 @@ def test_separate_actual_child_savings_and_late_fee_proof(tmp_path, monkeypatch)
     assert later[DAY]["net_difference_yuan"]["normal"] == round(
         120 - later[DAY]["arms"]["normal"]["realized"] / 100, 2
     )
+
+    after_gap = "2026-12-02"
+    delayed = pair.observe_splits(
+        tmp_path, tmp_path, after_gap, {"split_trials": trials}, None, {},
+        {early.code: {"trade": 10, "vol": 100000}},
+        {early.code: {"code": early.code, "quote_at": after_gap+"T15:00:00+08:00",
+                      "down": 8, "upper": 12, "bid_shares": 1000}}, missing=[NEXT])
+    assert not delayed[DAY]["arms"]["normal"]["lots"]
+    assert delayed[DAY]["exit_gaps"]["normal"] == [NEXT]
+    assert delayed[DAY]["net_difference_yuan"]["normal"] is None
 
 
 def freeze_split_source(folder, name, raw):
@@ -476,7 +486,7 @@ def test_legacy_sale_quotes_do_not_change_forward_cash_or_create_orders(tmp_path
         return {"1500": {"trade": 20.5, "vol": 100_000}}
 
     monkeypatch.setattr(pair, "source_points", closing_tape)
-    monkeypatch.setattr(pair, "close_guard", lambda *args: {"down": 18, "bid_shares": 10000})
+    monkeypatch.setattr(pair, "close_guard", lambda _, c, d: {"code": c, "quote_at": d+"T15:00:00+08:00", "down": 18, "upper": 23, "bid_shares": 10000})
     morning = {"day": DAY, "status": "no_candidate"}
     result = pair.close_session(root, tmp_path, DAY, [DAY], REG, morning, None)
     assert sorted(quotes) == ["300829.XSHE", "603960.XSHG"]
@@ -487,3 +497,17 @@ def test_legacy_sale_quotes_do_not_change_forward_cash_or_create_orders(tmp_path
     assert all(net == 0 for net in result["net_yuan"].values())
     assert all(not account["lots"] for account in result["accounts"].values())
     assert result["original_app_readback"] is None and not result["split_trials"]
+
+
+@pytest.mark.parametrize("price, volume", [(True, 100), (10, False), (10, "1.5"), ("nan", 2)])
+def test_invalid_minute_values_are_not_zero_fill_evidence(price, volume):
+    from research_forward_quotes import bar
+    code = "600001.XSHG"
+
+    class Client:
+        def minute_line(self, *args, **kwargs):
+            return [dict(code=code, tradeDate=DAY.replace("-", ""), tradeTime="0931", trade=price, vol=volume)]
+
+    assert bar(Client(), code, DAY, "0931") is None
+    with pytest.raises(ValueError, match="invalid_minute"):
+        pair.source_points(Client(), code, DAY)

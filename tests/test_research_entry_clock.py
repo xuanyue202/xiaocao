@@ -2,6 +2,8 @@ from datetime import timedelta
 from pathlib import Path
 import sys
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import research_entry_clock as runner
 from xiaocao.research.entry_clock import COSTS, cash_effect, new_accounts, settle
@@ -28,6 +30,7 @@ class Quotes:
         self.missing = missing
 
     def minute_line(self, code, trade_date, count):
+        self.day = trade_date
         return [
             dict(
                 code=code, tradeDate=trade_date, tradeTime=t, trade=price, vol=1_000_000
@@ -46,9 +49,9 @@ class Quotes:
             code: dict(
                 code=code,
                 tradeStatus="T",
-                tradeDate="20261201",
+                tradeDate=self.day,
                 tradeTimestamp="15:01:57:000",
-                downPrice=9,
+                downPrice=9, upPrice=12, buyPrice1=10.50,
                 buyVol1=10000,
             )
         }
@@ -127,12 +130,14 @@ def test_partial_exit_and_missing_price_keep_cost_basis():
     state, _, _ = exercise("cold")
     a = state["accounts"]["cold_0946/normal"]
     lot = a["lots"][0].copy()
-    guard = {CODE: {"down": 9, "bid_shares": 0}}
+    guard = {CODE: {"code": CODE, "down": 9, "upper": 12, "bid_shares": 0, "bid_price": 0,
+                    "quote_at": NEXT + "T15:00:00+08:00"}}
     settle(a, NEXT, {CODE: {"trade": 9, "vol": 90000}}, guard, COSTS["normal"])
     assert a["lots"] == [lot]
     settle(a, NEXT, {}, guard, COSTS["normal"])
     assert a["nav"] is None and a["lots"] == [lot]
     day = "2026-12-02"
+    guard[CODE]["quote_at"] = day + "T15:00:00+08:00"
     effect = settle(
         a, day, {CODE: {"trade": 10.52, "vol": 15000}}, guard, COSTS["normal"]
     )[0]
@@ -215,3 +220,62 @@ def test_missing_whole_session_does_not_advance_mark():
     report = runner.report(state)
     assert report["last_marked_date"] == DAY
     assert report["returns_at_last_mark"]["normal"]["cold_less_cash_yuan"] is None
+
+@pytest.mark.parametrize("quote_change,point,expected", [
+    ({"bid_price": 0}, 9, "sell_guard_missing"),
+    ({"bid_price": 8.99}, 9, "sell_guard_missing"),
+    ({"bid_price": 12.01}, 9, "sell_guard_missing"),
+    ({"bid_shares": 0}, 9, "sell_guard_missing"),
+    ({"bid_shares": 99.5}, 9, "sell_guard_missing"),
+    ({"quote_at": NEXT+"T15:01:00+08:00"}, 9, "sell_guard_missing"),
+    ({"bid_price": 0, "bid_shares": 0}, 9, "liquidity_deferred"),
+    ({"upper": None}, 10, "close_missing"),
+    ({"code": "wrong"}, 10, "close_missing"),
+    ({}, 12.01, "close_missing"),
+])
+def test_exit_evidence_distinguishes_bad_marks_from_unproved_depth(quote_change, point, expected):
+    state, _, _ = exercise("cold")
+    guard = {"code": CODE, "quote_at": NEXT+"T15:00:05+08:00", "down": 9, "upper": 12,
+             "bid_price": 9, "bid_shares": 300, **quote_change}
+    account = state["accounts"]["cold_0946/normal"]
+    original = account["lots"][0].copy()
+    effects = settle(account, NEXT, {CODE: {"trade": point, "vol": 100_000}}, {CODE: guard}, COSTS["normal"])
+    assert effects[0]["status"] == expected and account["realized"] == 0
+    assert (account["nav"] is None) == (expected == "close_missing")
+    assert account["lots"] == [original]
+    next_day = "2026-12-02"
+    valid = {**guard, "code": CODE, "quote_at": next_day+"T15:00:00+08:00", "upper": 12,
+             "bid_price": "9.00", "bid_shares": "300"}
+    effects = settle(account, next_day, {CODE: {"trade": 9, "vol": 100000}}, {CODE: valid}, COSTS["normal"])
+    assert effects[0]["status"] == "model_sell" and effects[0]["shares"] == 300
+
+
+def test_two_lots_in_an_arm_share_one_closing_depth():
+    guard = {CODE: {"code": CODE, "quote_at": NEXT+"T15:00:15+08:00", "down": 9, "upper": 12,
+                    "bid_price": 9, "bid_shares": 100}}
+    a = new_accounts()["cash/normal"]
+    a["lots"] = [{"code": CODE, "entry": DAY, "shares": 100, "basis": 90000} for _ in range(2)]
+    effects = settle(a, NEXT, {CODE: {"trade": 9, "vol": 999999}}, guard, COSTS["normal"])
+    assert [v["status"] for v in effects] == ["model_sell", "liquidity_deferred"]
+    assert len(a["lots"]) == 1 and a["lots"][0]["shares"] == 100
+
+def test_provider_close_rejects_ambiguous_rows_and_preserves_print_when_depth_missing():
+    from research_forward_quotes import close_guard
+    from xiaocao.research.entry_clock import ClosingMarket
+    row = dict(code=CODE, tradeStatus="T", tradeDate=NEXT.replace("-", ""), tradeTimestamp="15:00:00",
+               downPrice="9", upPrice="12", buyVol1="500", buyPrice1=float("nan"))
+
+    class Provider:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def second_line_detail_info(self, code):
+            return self.rows
+
+    assert close_guard(Provider([row, row]), CODE, NEXT) is None
+    guarded = close_guard(Provider([row]), CODE, NEXT)
+    assert guarded["bid_price"] is None and guarded["upper"] == 12
+    market = ClosingMarket.from_evidence(CODE, NEXT, {"trade": 9, "vol": 1e5}, guarded)
+    assert market.price == 9
+    with pytest.raises(ValueError):
+        market.capacity(guarded, COSTS["normal"])

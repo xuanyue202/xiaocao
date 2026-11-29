@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import math
 from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 
@@ -220,33 +223,87 @@ def enter(a, orders, points, cost, day):
     return effects
 
 
+def _finite(value):
+    if isinstance(value, bool):
+        raise ValueError("invalid closing quote number")
+    try:
+        result = float(value)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError("missing or invalid closing quote number") from exc
+    if not math.isfinite(result):
+        raise ValueError("invalid closing quote number")
+    return result
+
+
+@dataclass(frozen=True)
+class ClosingMarket:
+    price: float
+    volume: int
+    lower: float
+    upper: float
+    minute: str
+
+    @classmethod
+    def from_evidence(cls, code, day, point, guard):
+        if not point or not guard or guard.get("code") != code:
+            raise ValueError("closing point or instrument-bound guard missing")
+        try:
+            timestamp = datetime.fromisoformat(guard["quote_at"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("missing dated closing quote") from exc
+        if timestamp.tzinfo is None:
+            raise ValueError("close guard timezone missing")
+        stamp = timestamp.astimezone(ZoneInfo("Asia/Shanghai"))
+        minute = stamp.strftime("%H%M")
+        if stamp.date().isoformat() != day or not "1500" <= minute <= "1510":
+            raise ValueError("wrong closing quote session")
+        price, volume = _finite(point.get("trade")), _finite(point.get("vol"))
+        lower, upper = _finite(guard.get("down")), _finite(guard.get("upper"))
+        if not (0 < lower < upper and lower <= price <= upper and volume >= 0 and volume.is_integer()):
+            raise ValueError("invalid closing price band, print or volume")
+        return cls(price, int(volume), lower, upper, minute)
+
+    def capacity(self, guard, conditions):
+        capacity = self.volume * conditions["volume_fraction"]
+        if self.price == self.lower:
+            if self.minute != "1500":
+                raise ValueError("no same-minute limit-down bid")
+            bid = _finite(guard.get("bid_price"))
+            shares = _finite(guard.get("bid_shares"))
+            if (shares < 0 or not shares.is_integer()
+                    or not ((shares == 0 and bid == 0) or (shares > 0 and self.lower <= bid <= self.upper))):
+                raise ValueError("inconsistent closing bid price or depth")
+            capacity = min(capacity, shares)
+        return 100 * int(capacity // 100)
+
+
 def settle(a, day, points, guards, cost):
     remaining, effects = [], []
     value, complete = 0, True
+    sold_by_code = Counter()
     for lot in a["lots"]:
         code, n = lot["code"], lot["shares"]
-        q = points.get(code)
         guard = guards.get(code)
-        if not q:
+        try:
+            market = ClosingMarket.from_evidence(code, day, points.get(code), guard)
+        except ValueError as exc:
             remaining.append(lot)
             complete = False
-            effects.append({"code": code, "status": "close_missing"})
+            effects.append({"code": code, "status": "close_missing", "reason": str(exc)})
             continue
-        tradable = (
-            guard
-            and guard["down"] > 0
-            and q["trade"] >= guard["down"]
-            and (q["trade"] > guard["down"] + 0.001 or (guard["bid_shares"] or 0) > 0)
-        )
         sold = 0
-        if lot["entry"] < day and tradable:
-            capacity = q["vol"] * cost["volume_fraction"]
-            if q["trade"] <= guard["down"] + 0.001:
-                capacity = min(capacity, guard["bid_shares"])
-            sold = min(n, 100 * int(capacity // 100))
+        deferred = "t1" if lot["entry"] == day else "liquidity_deferred"
+        if lot["entry"] < day:
+            try:
+                capacity = market.capacity(guard, cost)
+            except ValueError:
+                deferred = "sell_guard_missing"
+            else:
+                sold = min(n, max(0, capacity - sold_by_code[code]))
+                sold_by_code[code] += sold
         if sold:
             sell_price = max(
-                guard["down"], round(q["trade"] * (1 - cost["sell_bp"] / 10000), 2)
+                market.lower, round(market.price * (1 - cost["sell_bp"] / 10000), 2)
             )
             proceeds, fee = cash_effect(sold, sell_price, False)
             basis = (lot["basis"] * sold + n // 2) // n
@@ -267,14 +324,7 @@ def settle(a, day, points, guards, cost):
             lot = {**lot, "shares": n - sold, "basis": lot["basis"] - basis}
         if lot["shares"]:
             remaining.append(lot)
-            value += cash_effect(lot["shares"], q["trade"], False)[0]
-            status = (
-                "t1"
-                if lot["entry"] == day
-                else "sell_guard_missing"
-                if not guard
-                else "liquidity_deferred"
-            )
-            effects.append({"code": code, "status": status, "shares": lot["shares"]})
+            value += cash_effect(lot["shares"], market.price, False)[0]
+            effects.append({"code": code, "status": deferred, "shares": lot["shares"]})
     a.update(lots=remaining, nav=a["cash"] + value if complete else None, marked_on=day)
     return effects

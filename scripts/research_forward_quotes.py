@@ -51,11 +51,7 @@ def bar(client, code, day, minute):
     ]
     if len(hits) != 1:
         return None
-    row = hits[0]
-    price, volume = float(row["trade"]), float(row["vol"])
-    if math.isfinite(price) and price > 0 and math.isfinite(volume) and volume >= 0:
-        return {"trade": price, "vol": volume}
-    return None
+    return minute_point(hits[0])
 
 
 def collect(client, codes, day, minute, deadline, clock, sleep):
@@ -81,11 +77,30 @@ def collect(client, codes, day, minute, deadline, clock, sleep):
     }
 
 
-def close_guard(client, code, day, *, include_bid_price=False):
+def _quote_number(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def minute_point(row):
+    price = _quote_number(row.get("trade"))
+    volume = _quote_number(row.get("vol"))
+    if price is None or price <= 0 or volume is None or volume < 0 or not volume.is_integer():
+        return None
+    return {"trade": price, "vol": int(volume)}
+
+
+def close_guard(client, code, day, *, include_bid_price=True):
     payload = client.second_line_detail_info(code)
     if isinstance(payload, dict) and code in payload:
         payload = {**payload[code], "code": payload[code].get("code", code)}
     rows = payload if isinstance(payload, list) else [payload]
+    valid = []
     for r in rows:
         if not isinstance(r, dict) or r.get("code") != code:
             continue
@@ -101,14 +116,13 @@ def close_guard(client, code, day, *, include_bid_price=False):
             r"T[0-9]*|NORMAL|TRADING", str(r.get("tradeStatus") or "").upper()
         ):
             continue
-        down, bid = float(r["downPrice"]), float(r["buyVol1"])
-        if math.isfinite(down) and down > 0 and math.isfinite(bid) and bid >= 0:
-            guard = {
-                "down": down,
-                "bid_shares": bid if minute == "1500" else None,
-                "quote_at": timestamp.isoformat(),
-            }
-            if include_bid_price:
-                guard.update(code=code, upper=r.get("upPrice"), bid_price=r.get("buyPrice1"))
-            return guard
-    return None
+        guard = {
+            "down": _quote_number(r.get("downPrice")),
+            "bid_shares": _quote_number(r.get("buyVol1")) if minute == "1500" else None,
+            "quote_at": timestamp.isoformat(),
+        }
+        if include_bid_price:
+            guard.update(code=code, upper=_quote_number(r.get("upPrice")),
+                         bid_price=_quote_number(r.get("buyPrice1")) if minute == "1500" else None)
+        valid.append(guard)
+    return valid[0] if len(valid) == 1 else None

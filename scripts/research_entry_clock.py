@@ -225,41 +225,25 @@ def eod(state, day, client, persist, clock=now, sleep=time.sleep):
         )
     accounts = state["accounts"]
     codes = sorted({lot["code"] for a in accounts.values() for lot in a["lots"]})
-    due = sorted(
-        {
-            lot["code"]
-            for a in accounts.values()
-            for lot in a["lots"]
-            if lot["entry"] < day
-        }
-    )
     points, gaps = collect(
         client, codes, day, "1500", clock() + timedelta(seconds=60), clock, sleep
     )
     guards = {}
-    for code in due:
+    for code in codes:
         try:
             guard = close_guard(client, code, day)
         except Exception:
             guard = None
-        point = points.get(code)
-        if (
-            guard
-            and point
-            and (
-                point["trade"] > guard["down"]
-                or (point["trade"] == guard["down"] and guard["bid_shares"] is not None)
-            )
-        ):
+        if guard:
             guards[code] = guard
-        else:
-            gaps[code + "/depth"] = "close_guard_missing"
     effects = {}
     for name, account in accounts.items():
         entries = {lot["code"]: lot["entry"] for lot in account["lots"]}
         effects[name] = settle(account, day, points, guards, COSTS[name.split("/")[1]])
         for row in effects[name]:
             row["entry_day"] = entries[row["code"]]
+            if row["status"] in ("close_missing", "sell_guard_missing"):
+                gaps[row["code"] + "/guard"] = row.get("reason", row["status"])
     phases["1500"] = dict(
         status="gap" if gaps else "observed",
         points=points,

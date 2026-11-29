@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from xiaocao.research import paper_reserve_coverage
 from xiaocao.research import guards
 from xiaocao.research import eod_feedback
 from xiaocao.research.paper_fill_evidence import WINDOW_BASES, classify_paper_fill as _fill_class
@@ -124,7 +125,7 @@ def _rows(data: bytes, path: str) -> list[dict]:
 
 def _capture(root: Path, snapshot_dir: Path | None, as_of: dt.date) -> tuple[dict, dict[str, bytes]]:
     files, contents, missing = [], {}, []
-    paths_to_capture = []
+    paths_to_capture = list(paper_reserve_coverage.source_paths(root, as_of))
     for pattern in PATTERNS:
         new_study = pattern == RISK_REVIEWS or pattern in RISK_SOURCE_PATTERNS
         if new_study and as_of < dt.date(2026, 11, 30):
@@ -170,7 +171,7 @@ def _capture(root: Path, snapshot_dir: Path | None, as_of: dt.date) -> tuple[dic
                         paths_to_capture.append(candidate)
             except (KeyError, ValueError, TypeError, AttributeError):
                 pass  # Invalid/missing/hash-mismatched references remain feedback evidence gaps.
-        if (path.name.startswith('weekly_comparison') or path.name == 'manifest.json'
+        if (path.name.startswith('weekly_comparison') or (path.name == 'manifest.json' and root / 'output/research' in path.parents)
                 or path.parent.name == 'shortline_comparisons'):
             try:
                 value = json.loads(path.read_bytes())
@@ -583,7 +584,7 @@ def _comparison(data: dict, *, as_of: dt.date, evidence: dict, contents: dict[st
 
 def _research_runs(contents: dict[str, bytes], *, as_of: dt.date) -> list[dict]:
     results = []
-    for path in sorted(p for p in contents if p.endswith('/manifest.json')):
+    for path in sorted(p for p in contents if p.endswith('/manifest.json') and not p.startswith('output/live/auto/runs/')):
         manifests = _load(contents, path)
         if not manifests:
             results.append(dict(path=path, conclusion='insufficient_evidence', missing_evidence=['invalid_manifest']))
@@ -771,6 +772,7 @@ def build_weekly_evidence(root: Path, *, as_of: dt.date, snapshot_dir: Path | No
         production_observations=build_production_observations(contents, as_of=as_of),
         entry_cycle_review=observe_entry_cycle(contents, as_of),
         pause_and_hold_review=observe_pause_and_hold(contents, as_of),
+        paper_reserve_coverage=paper_reserve_coverage.weekly(contents, as_of),
         day_limit_pair=observe_day_pair(contents, as_of),
         shortline_research=observe_shortline_research(contents, as_of=as_of),
         app_b_forward=observe_app_b_forward(contents, as_of=as_of),
@@ -781,6 +783,40 @@ def build_weekly_evidence(root: Path, *, as_of: dt.date, snapshot_dir: Path | No
                      'A/B identical-entry exit difference is descriptive exit evidence, never KOL selection alpha',
                      'overlapping 1/4/12-week windows are not independent OOS samples',
                      'cash movements are not profit; absent accounting and actual fees remain unknown'])
+
+
+_FORWARD_ECONOMIC_CHECKS = {
+    "net_yuan": "累计相对净差", "ex_best_yuan": "去掉最好机会日后的净差",
+    "train_yuan": "前半段净差", "test_yuan": "后半段净差",
+    "challenger_net_yuan": "试验臂绝对净利",
+}
+
+
+def _render_matched_cashflows(comparisons: dict, period: str) -> list[str]:
+    lines = []
+    for name, row in comparisons.items():
+        if "control_net_yuan" not in row:
+            continue  # Older frozen studies have only the paired-difference headline.
+        conditional = row.get("conditional_model", {})
+        if conditional.get("dates"):
+            lines.append(f"  {period} {name} 有 {len(conditional['dates'])} 个条件估算机会，"
+                         f"模型两臂净利 {conditional['challenger_net_yuan']:+.2f}／"
+                         f"{conditional['control_net_yuan']:+.2f} 元，条件净差 {conditional['net_yuan']:+.2f} 元，"
+                         f"首个资金路径缺口 {row.get('first_unpriced_cashflow') or '退出日待证'}。")
+        if row["net_yuan"] is None:
+            lines.append(f"  {period} {name} 尚无可确认的已结配对。")
+            continue
+        share = row["best_share_of_positive_differences_pct"]
+        concentration = f"最大单日占全部正净差的 {share:.1f}%" if share is not None else "尚无正净差日"
+        ex_best = row["ex_best_yuan"]
+        remainder = f"{ex_best:+.2f} 元" if ex_best is not None else "不足两日"
+        lines.append(f"  {period} {name} 已确认 {row['opportunity_days']} 日，试验臂／对照臂已结净利 {row['challenger_net_yuan']:+.2f}／"
+                     f"{row['control_net_yuan']:+.2f} 元。相对净差 {row['net_yuan']:+.2f} 元，"
+                     f"其中正收益部分差额 {row['positive_profit_difference_yuan']:+.2f} 元，"
+                     f"亏损减少额 {row['losses_avoided_yuan']:+.2f} 元。"
+                     f"配对持平 {row['confirmed_tie_days']} 日，最好日 {row['best_relative_day']} 贡献 "
+                     f"{row['best_day_difference_yuan']:+.2f} 元，{concentration}，去最好日后 {remainder}。")
+    return lines
 
 
 def render_weekly_evidence(report: dict, *, include_exploration_proposals: bool = True) -> list[str]:
@@ -838,6 +874,7 @@ def render_weekly_evidence(report: dict, *, include_exploration_proposals: bool 
                          f"实际退出相对 09:31 影子的已结净差 {trial['net_difference_yuan']} 元。")
     elif day_pair.get("status") in ("invalid", "registered"):
         lines.append(f"APP 同限价 DAY 影子状态 {day_pair['status']}，{day_pair.get('reason', '等待首次自然收盘')}。")
+    lines.extend(paper_reserve_coverage.render(report.get("paper_reserve_coverage")))
     risk_review = report.get("pause_and_hold_review", {})
     if risk_review.get("status") in ("captured", "gap"):
         lines += ["", "### Paper 暂停与 APP 尾盘强持的同资金观察", "",
@@ -869,12 +906,27 @@ def render_weekly_evidence(report: dict, *, include_exploration_proposals: bool 
             recent = {k: v["net_yuan"] for k, v in study["recent_20"].items() if k.startswith("stress/")}
             lines.append(f"- {name} 成熟 {study['matured']} 日，累计各对照扣成本净差（元）{cumulative}，"
                          f"最近最多 20 次压力成本净差 {recent}，压力回撤 {study['funded_stress_drawdown_pct']:.2f}%。")
+            lines.extend(_render_matched_cashflows(study["cumulative"], "累计"))
+            if "open_funded_entry_dates" in study:
+                lines.append(f"  待结资金对应买入日 {len(study['open_funded_entry_dates'])} 个，"
+                             f"相关观测窗口有缺口 {len(study['source_gap_dates'])} 日。")
             lines.append(f"  本周处置 {study['weekly_action']}，当前风险项 {study['current_blockers']}。")
             if study.get("frequency_check_due"):
                 lines.append("  请追查机会稀少的环节及行情覆盖，记录继续或终止的依据。")
             if study.get("fixed_decision"):
                 lines.append(f"  首 40 次结论 {study['fixed_decision']['decision']}，"
                              f"此后已结清 {study['subsequent_days']} 次。")
+                for comp, failures in study.get("fixed_economic_shortfalls", {}).items():
+                    labels = "、".join(_FORWARD_ECONOMIC_CHECKS[k] for k in failures)
+                    lines.append(f"  首 40 次 {comp} 的 {labels} 未达到原先的正收益要求。")
+            followup = study.get("post_decision_review")
+            if followup:
+                action = ("先核对资金风险、缺口与待结持仓"
+                          if followup["stage"] == "reconcile_sources" or not cycle["through_review_date"]
+                          else "进入人工研究复核")
+                lines.append(f"  首轮裁决后首批 20 个已结算机会日从 {followup['dates'][0]} 到 "
+                             f"{followup['dates'][-1]}，{action}。此项只供研究复核，不产生 APP 资格。")
+                lines.extend(_render_matched_cashflows(followup["comparisons"], "后续首 20 次"))
     elif cycle.get("status") == "registered_no_natural_report":
         lines.append(f"盘中资金对照登记于 {cycle['activated_at']}，尚无自然收盘报告，周复盘应核对首次窗口。")
     elif cycle.get("status") == "invalid":

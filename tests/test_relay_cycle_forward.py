@@ -206,8 +206,7 @@ def test_missing_original_or_late_observation_never_backfills(tmp_path):
     )
 
 
-def test_fixed_promotion_packet_is_guarded_immutable_and_weekly_bound(tmp_path):
-    book = tmp_path / "output/research/entry_clock_forward"
+def first_forty_opportunities():
     state = initial("2026-01-01T09:17:00+08:00")
     old = {
         "activated_at": state["activated_at"],
@@ -215,7 +214,6 @@ def test_fixed_promotion_packet_is_guarded_immutable_and_weekly_bound(tmp_path):
         "days": {},
     }
     report = clock_runner.report(old)
-    capital = 10_000_000
     for i in range(40):
         day = (dt.date(2026, 1, 2) + dt.timedelta(days=i)).isoformat()
         rotate = i % 2 == 0
@@ -242,7 +240,14 @@ def test_fixed_promotion_packet_is_guarded_immutable_and_weekly_bound(tmp_path):
             "entry": {"status": "observed", "fills": fills, "effects": effects},
             "close": {"gaps": {}, "nav": nav},
             "paired_pnl": pnl,
+            "matured_on": day,
         }
+    return day, old, report, state
+
+
+def test_fixed_promotion_packet_is_guarded_immutable_and_weekly_bound(tmp_path):
+    book = tmp_path / "output/research/entry_clock_forward"
+    day, old, report, state = first_forty_opportunities()
     result = reports.publish_review(book, day, old, report, state, publish=True)
     item = result["studies"]["relay"]
     assert (
@@ -318,6 +323,7 @@ def test_fixed_promotion_packet_is_guarded_immutable_and_weekly_bound(tmp_path):
 
         bad = copy.deepcopy(state["days"]["2026-01-02"])
         bad["paired_pnl"].update({"rotation/normal": -3000, "rotation/stress": -3000})
+        bad["matured_on"] = day
         state["days"][day] = bad
     later = reports.publish_review(book, day, old, report, state, publish=True)[
         "studies"
@@ -415,3 +421,96 @@ def test_weekly_owner_records_disposition_only_for_current_pass():
         _entry_cycle_responses(plan)
     item["disposition"] = "continue_shadow"
     assert _entry_cycle_responses(plan) == {"relay": item}
+
+def test_matched_economics_keep_upside_and_losses_including_sign_changes():
+    amounts = [(400, -300), (-200, 500), (0, 0), (300, 100)]
+    dates = ["2026-01-0" + str(i) for i in range(1, 5)]
+    rows = [dict(day=day, strat_cents=a, base_cents=b, funded=bool(a or b))
+            for day, (a, b) in zip(dates, amounts)]
+    diag = reports.diagnostics(rows, dates)
+    assert diag["challenger_net_yuan"] == 5 and diag["control_net_yuan"] == 3
+    assert diag["positive_profit_difference_yuan"] == 1 and diag["losses_avoided_yuan"] == 1
+    assert diag["best_relative_day"] == dates[0]
+    assert diag["best_day_difference_yuan"] == 7 and diag["ex_best_yuan"] == -5
+    assert diag["best_share_of_positive_differences_pct"] == pytest.approx(700 / 9)
+    assert diag["confirmed_tie_days"] == 1 and diag["funded_days"] == 3
+    assert reports.diagnostics([], [])["net_yuan"] is None
+    assert reports.diagnostics([rows[1]], dates[1:2])["best_share_of_positive_differences_pct"] is None
+    with pytest.raises(ValueError, match="matched"):
+        reports.diagnostics(rows[:-1], dates)
+
+
+def test_first_new_20_settlements_get_research_review_without_reopening_failed_40(tmp_path):
+    book = tmp_path / "entry_clock_forward"
+    last, old, snapshot, cycle = first_forty_opportunities()
+    # Concentrated net gains can justify a separate later study without earning
+    # the fixed pilot eligibility. Leave one large gain and 39 small losses.
+    for day, entry in cycle["days"].items():
+        for cost in ("normal", "stress"):
+            entry["paired_pnl"]["rotation/" + cost] = 100_000 if day == last else -100
+    verdict_day = dt.date.fromisoformat(last) + dt.timedelta(days=3)
+    first = reports.publish_review(book, verdict_day.isoformat(), old, snapshot, cycle, publish=True)
+    outcome = first["studies"]["relay"]
+    assert outcome["fixed_decision"]["decision"] == "retain_shadow_or_retire"
+    assert "ex_best_yuan" in outcome["fixed_economic_shortfalls"]["stress/cash"]
+    fixed_path = book / "milestones/relay-40.json"
+    digest = fixed_path.read_bytes()
+    template = copy.deepcopy(cycle["days"][last])
+    dates = [(verdict_day + dt.timedelta(days=n)).isoformat() for n in range(1, 22)]
+    # A late-maturing entry before the fixed decision cannot join this later cohort.
+    cycle["days"][verdict_day.isoformat()] = dict(copy.deepcopy(template), matured_on=verdict_day.isoformat())
+    for day in dates[:19]:
+        cycle["days"][day] = dict(copy.deepcopy(template), matured_on=day)
+    def study():
+        return reports.publish_review(book, max(cycle["days"]), old, snapshot, cycle)["studies"]["relay"]
+    assert "post_decision_review" not in study()
+    cycle["days"][dates[19]] = dict(copy.deepcopy(template), matured_on=dates[19])
+    result = study()
+    assert result["stage"] == "retain_shadow_or_retire"
+    followup = result["post_decision_review"]
+    assert followup["authority"] == 0 and followup["stage"] == "human_research_review_due"
+    assert followup["dates"] == dates[:20]
+    cycle["days"][dates[20]] = dict(copy.deepcopy(template), matured_on=dates[20])
+    assert study()["post_decision_review"] == followup
+    cycle["days"][dates[20]]["close"]["gaps"] = {TARGET: "unverified bid"}
+    later_gap = study()
+    assert later_gap["current_blockers"]
+    assert later_gap["post_decision_review"] == followup
+    # A historical quote gap *after* the twentieth entry can still affect its final sale.
+    cycle["days"][dates[19]]["matured_on"] = dates[20]
+    affected = study()["post_decision_review"]
+    assert affected["stage"] == "reconcile_sources" and affected["last_recorded_exit"] == dates[20]
+    assert affected["source_gap_dates"] == [dates[20]]
+    assert affected["comparisons"]["stress/cash"]["conditional_model"]["dates"] == [dates[19]]
+    cycle["days"][dates[3]]["close"]["gaps"] = {"session": "missed"}
+    assert study()["post_decision_review"]["stage"] == "reconcile_sources"
+    assert fixed_path.read_bytes() == digest
+
+@pytest.mark.parametrize("missed_session", [False, True])
+def test_partial_exit_then_missing_bid_or_session_keeps_later_income_conditional(missed_session):
+    # One complete cohort predates the gap, another sells in two tickets across it.
+    # A later observed tie still depends on cash that might have differed since that gap.
+    name, ctl = "selected_0946/stress", "selected_0931/stress"
+    ds = ["2026-12-%02d" % i for i in range(1, 8)]
+    def fill(kind, qty, day, gain=0):
+        return {"status":kind, "code":TARGET, "shares":qty, "basis":100_000, "pnl":gain, "entry_day":day}
+    days = {d: {"phases":{}} for d in ds}
+    days[ds[0]]["phases"]["0946"] = {"effects":{name:[fill("model_buy",100,ds[0])]}}
+    days[ds[1]]["phases"]["1500"] = {"effects":{name:[fill("model_sell",100,ds[0],150)]}}
+    days[ds[2]]["phases"]["0946"] = {"effects":{name:[fill("model_buy",200,ds[2])]}}
+    days[ds[3]]["phases"]["1500"] = {"effects":{name:[fill("model_sell",100,ds[2],20)]}}
+    days[ds[4]]["phases"]["1500"] = ({"status":"gap"} if missed_session else
+                                     {"status":"gap","effects":{name:[{"status":"sell_guard_missing"}]}})
+    days[ds[5]]["phases"]["1500"] = {"effects":{name:[fill("model_sell",100,ds[2],30)]}}
+    lots, unbound = reports.clock_lots({"days":days})
+    assert not unbound
+    first = clock_runner.first_unpriced_events(days, ds, "selected", name)
+    assert first == [ds[4], "1500"]
+    rows = reports.observations("selected", [ds[0],ds[2],ds[6]], lots, {})["stress/selected_0931"]
+    old = {"first_unpriced_path_event":{name:first}}
+    bounds = reports.settlement_evidence("selected", {"stress/selected_0931":rows}, lots, {}, old, {})
+    row = reports.confirmed_economics(rows, *bounds["stress/selected_0931"])
+    assert row["opportunity_days"] == 1 and row["net_yuan"] == 1.5
+    assert row["confirmed_tie_days"] == 0 and row["ex_best_yuan"] is None
+    assert row["conditional_model"]["dates"] == [ds[2],ds[6]]
+    assert row["conditional_model"]["net_yuan"] == .5

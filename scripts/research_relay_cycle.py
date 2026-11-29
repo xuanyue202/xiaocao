@@ -301,38 +301,21 @@ def closing(state, day, client, persist, clock=now, sleep=time.sleep):
         client, codes, day, "1500", clock() + timedelta(seconds=60), clock, sleep
     )
     guards = {}
-    for code in sorted(
-        {
-            lot["code"]
-            for a in accounts.values()
-            for lot in a["lots"]
-            if lot["entry"] < day
-        }
-    ):
+    for code in codes:
         try:
             guard = close_guard(client, code, day)
         except Exception:
             guard = None
-        if (
-            guard
-            and code in points
-            and (
-                points[code]["trade"] > guard["down"]
-                or (
-                    points[code]["trade"] == guard["down"]
-                    and guard["bid_shares"] is not None
-                )
-            )
-        ):
+        if guard:
             guards[code] = guard
-        else:
-            gaps[code + "/guard"] = "exit_quote_unavailable"
     effects = {}
     for name, a in accounts.items():
         entry_day = a["lots"][0]["entry"] if a["lots"] else None
         events = settle(a, day, points, guards, COSTS[name.split("/")[1]])
         for e in events:
             e["entry_day"] = entry_day
+            if e["status"] in ("close_missing", "sell_guard_missing"):
+                gaps[e["code"] + "/guard"] = e.get("reason", e["status"])
             if e["status"] == "model_sell":
                 source = state["days"][entry_day].setdefault("sold_pnl", {})
                 source[name] = source.get(name, 0) + e["pnl"]

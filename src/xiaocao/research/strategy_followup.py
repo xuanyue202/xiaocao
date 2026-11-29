@@ -9,7 +9,7 @@ from copy import deepcopy
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from xiaocao.research.entry_clock import COSTS, cash_effect, cents
+from xiaocao.research.entry_clock import COSTS, ClosingMarket, cash_effect, cents
 
 START = "2026-11-30"
 PROTOCOL = "docs/research/2026-11-29-batch-and-entry-followup.md"
@@ -44,7 +44,8 @@ def historical_targets(prior: dict | None, day: str) -> set[str]:
     return {LEGACY[name][0] for name, costs in lots.items() if any(r["remaining"] and not r.get("first_gap") for r in costs.values())}
 
 
-def _sell_capacity(day, quote, guard, conditions):
+def _legacy_sell_capacity(day, quote, guard, conditions):
+    """Only for reproducing already frozen v1 research records."""
     if not quote or not guard:
         raise ValueError("closing price, volume or dated close guard missing")
     qty, price, down = float(quote["vol"]), float(quote["trade"]), float(guard["down"])
@@ -64,7 +65,7 @@ def _sell_capacity(day, quote, guard, conditions):
     return price, down, 100 * int(capacity // 100)
 
 
-def historical_observation(prior: dict | None, day: str, closing: dict, guards: dict, missing: list) -> dict:
+def historical_observation(prior: dict | None, day: str, closing: dict, guards: dict, missing: list, *, evidence_version=2) -> dict:
     """Apply the first proven sellable close to two old positions in a separate ledger."""
     if day < START or (prior and day <= prior["day"]):
         raise ValueError("historical settlement dates must advance from 2026-11-30")
@@ -82,7 +83,11 @@ def historical_observation(prior: dict | None, day: str, closing: dict, guards: 
             try:
                 if day != expected:
                     raise ValueError("earliest eligible session unverified: " + expected)
-                price, down, capacity = _sell_capacity(day, closing.get(code), guards.get(code), COSTS[cost])
+                if evidence_version == 1:
+                    price, down, capacity = _legacy_sell_capacity(day, closing.get(code), guards.get(code), COSTS[cost])
+                else:
+                    market = ClosingMarket.from_evidence(code, day, closing.get(code), guards.get(code))
+                    price, down, capacity = market.price, market.lower, market.capacity(guards[code], COSTS[cost])
             except (KeyError, TypeError, ValueError) as exc:
                 leg["first_gap"] = {"day": expected, "reason": str(exc),
                                     "source_gaps": [str(g) for g in missing if code in str(g)]}
@@ -91,6 +96,7 @@ def historical_observation(prior: dict | None, day: str, closing: dict, guards: 
             if not n:
                 leg["last_deferred"] = day
                 continue
+            friction = {}
             if name == "kelai":
                 px = max(down, round(price * (1 - COSTS[cost]["sell_bp"] / 10000), 2))
                 proceeds, fee = cash_effect(n, px, False)
@@ -99,13 +105,24 @@ def historical_observation(prior: dict | None, day: str, closing: dict, guards: 
                 # dated protocol's additional proof of liquidity/remaining quantity.
                 px = price * (1 - COSTS[cost]["sell_bp"] / 10000)
                 proceeds = round(round(n * price * .9999 * (.998 if cost == "stress" else 1), 2) * 100)
-                fee = round(n * px * 100) - proceeds
+                if evidence_version == 1:
+                    fee = round(n * px * 100) - proceeds
+                else:
+                    # Impact is a cash charge in this historical model. Keep the
+                    # marked sale at the observed exchange price, even at its floor.
+                    px = price
+                    gross = cents(n * price)
+                    fee = gross - cents(n * price * .9999)
+                    friction = {"impact_cents": gross - fee - proceeds}
             basis = (leg["remaining_basis_cents"] * n + leg["remaining"] // 2) // leg["remaining"]
             leg["sales"].append(dict(day=day, shares=n, price=px, fee_cents=fee, proceeds_cents=proceeds,
-                                     basis_cents=basis, net_cents=proceeds - basis))
+                                     basis_cents=basis, net_cents=proceeds - basis, **friction))
             leg["remaining"] -= n
             leg["remaining_basis_cents"] -= basis
-    return {"day": day, "authority": 0, "lots": lots}
+    result = {"day": day, "authority": 0, "lots": lots}
+    if evidence_version != 1:
+        result["closing_evidence_version"] = evidence_version
+    return result
 
 
 def _frozen(file):
@@ -153,7 +170,11 @@ def _legacy_week(inventory, today):
         quotes = saved.get("quote_evidence") or {}
         if not all(isinstance(quotes.get(k), dict) for k in ("close", "guard", "source_errors")):
             break
-        rebuilt = historical_observation(prior, day, quotes["close"], quotes["guard"], record.get("historical_gaps", []))
+        version = saved.get("closing_evidence_version", 1)
+        if version not in (1, 2):
+            break
+        rebuilt = historical_observation(prior, day, quotes["close"], quotes["guard"],
+                                         record.get("historical_gaps", []), evidence_version=version)
         if {k: v for k, v in saved.items() if k != "quote_evidence"} != rebuilt:
             break
         prior = rebuilt
