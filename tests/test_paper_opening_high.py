@@ -162,27 +162,44 @@ def test_native_trade_witness_authentication_failure_remains_auth_failure():
     from xiaocao.api.errors import ApiAuthError
     from xiaocao.live.paper_opening_high import capture_opening_high
     clock = [NOW.replace(minute=30, second=58)]
+    reserve = "000001.XSHE"
+    witness_order = []
     class Client:
         def second_line_detail_info(self, codes):
-            return {CODE: quote(clock[0].strftime("%H:%M:%S"), high=93.0)["raw_quote"]}
+            assert codes.split(",") == [CODE, reserve]
+            return {code: quote(clock[0].strftime("%H:%M:%S"), code=code, high=93.0)["raw_quote"]
+                    for code in (CODE, reserve)}
         def post(self, path, request):
             assert path == "/stock/each_trade"
+            witness_order.append(request["code"])
             raise ApiAuthError("API returned code=990502")
     def sleep(seconds):
         clock[0] += timedelta(seconds=seconds)
-    captured = capture_opening_high(Client(), [CODE], DATE, now=lambda: clock[0], sleep=sleep)
+    captured = capture_opening_high(Client(), [CODE, reserve, CODE], DATE, now=lambda: clock[0], sleep=sleep)
+    assert witness_order == [CODE, reserve]
     data = window()
     data["raw_minute_rows"][0]["high"] = 93.0
     data["opening_high_proof"] = captured[CODE]
     assert validate(data)[1]["reason"] == "FIRST_MINUTE_API_AUTHENTICATION_FAILED_990502"
 
 
-@pytest.mark.parametrize("fault", [None, "changed_freeze", "corrupt_capture", "missing_pre", "partial_pre"])
+@pytest.mark.parametrize("fault", [None, "changed_freeze", "corrupt_capture", "missing_pre", "partial_pre",
+                                   "selected_rank_12", "selected_rank_12_missing_pre",
+                                   "review_promotes_captured", "review_promotes_uncaptured"])
 def test_original_canonical_writer_capture_locking_pairing_and_terminal_faults(runtime, monkeypatch, fault):
     from xiaocao.live import morning_bundle, paper_opening_high
     from xiaocao.live import paper_decision_support as support
     root, live, writer, run = runtime
     candidates = rows(live / "signal_snapshots.jsonl")
+    new_preference = {"review_promotes_captured": "000008.XSHE", "review_promotes_uncaptured": "000011.XSHE"}.get(fault)
+    deep_seat = fault in {"selected_rank_12", "selected_rank_12_missing_pre"} or bool(new_preference)
+    if deep_seat:
+        template = candidates[0]
+        candidates = [dict(template, code=f"{rank:06d}.XSHE", mode="A" if rank < 3 else "B",
+                           mode_exec_candidate_rank=rank, mode_exec_rank={1: 1, 3: 2, 12: 3}.get(rank, 9999),
+                           mode_exec_star=rank in (1, 3, 12), mode_exec_target_weight=1/6 if rank in (1, 3, 12) else 0)
+                      for rank in range(1, 13)]
+        candidates[-1]["mode"] = "C"
     monkeypatch.setenv("CODEX_AUTOMATION_ID", "xiaocao-daily-morning")
     monkeypatch.setenv("CODEX_THREAD_ID", "producer")
     morning_bundle.publish_captured_batch(live, "2026-09-06",
@@ -203,8 +220,11 @@ def test_original_canonical_writer_capture_locking_pairing_and_terminal_faults(r
                 locked.pop()
     monkeypatch.setattr(writer.accounts, "ledger_lock", tracking_lock)
     captures = []
+    window_settled = False
+    minute_reads = []
     def captured(_client, codes, date):
         assert not locked  # includes all timed reads, not a second writer
+        assert not window_settled
         captures.append(codes)
         result = {}
         for code in codes:
@@ -214,17 +234,23 @@ def test_original_canonical_writer_capture_locking_pairing_and_terminal_faults(r
                 q["observed_at"] = q["observed_at"].replace(DATE, date)
                 q["raw_quote"].update(code=code, tradeDate="20260906", open=10.0,
                                        high=10.2, low=9.98, trade=10.05)
-            if fault == "missing_pre" or (fault == "partial_pre" and code == "000001.XSHE"):
+            if (fault == "missing_pre" or (fault == "partial_pre" and code == "000001.XSHE")
+                    or (fault == "selected_rank_12_missing_pre" and code == "000012.XSHE")):
                 item["observations"].pop(0)
             result[code] = item
         return result
     monkeypatch.setattr(paper_opening_high, "capture_opening_high", captured)
     class Client:
+        def __init__(self, *, minimum_request_interval, **kwargs):
+            self.interval = minimum_request_interval
+
         def minute_line(self, code, *args, **kwargs):
+            assert window_settled and self.interval >= 0.5
+            minute_reads.append(code)
             return [{**window()["raw_minute_rows"][0], "code": code,
                 "tradeDate": "20260906", "open": 10.0, "high": 10.2,
                 "low": 9.98, "close": 10.05, "trade": 10.05, "amt": 1000, "vol": 100}]
-    monkeypatch.setattr(writer, "XiaocaoClient", lambda **kwargs: Client())
+    monkeypatch.setattr(writer, "XiaocaoClient", Client)
     monkeypatch.setattr(writer, "_attach_fill_prices", REAL_ATTACH)
     parse = writer._parse_args
     def arguments():
@@ -234,7 +260,19 @@ def test_original_canonical_writer_capture_locking_pairing_and_terminal_faults(r
         return args
     monkeypatch.setattr(writer, "_parse_args", arguments)
     def settled(*args):
+        nonlocal window_settled
         assert not locked
+        window_settled = True
+        if new_preference:
+            from tests.test_kol_policy import NOW as policy_time, make_review, selection_decision
+            from xiaocao.live import kol_policy
+            original = json.loads((root / "original-run/paper-opening-high-2026-09-06.json").read_bytes())
+            decision, _, _ = selection_decision()
+            decision.update(runtime="paper", buy_scale=1.0, selection_binding=original["capture_adjudication"]["freeze"])
+            decision["selection_preferences"][0]["target"] = {"code": new_preference, "mode": "B"}
+            review = make_review(decision, selection_preferences_reviewed=True, mode_mapping_reviewed=True,
+                                 morning_request_sha256=decision["morning_request_sha256"])
+            kol_policy.publish_decision(live / "kol_policy/decisions", decision, review, policy_time)
         if fault == "corrupt_capture":
             path = root / "original-run/paper-opening-high-2026-09-06.json"
             data = json.loads(path.read_text())
@@ -254,13 +292,18 @@ def test_original_canonical_writer_capture_locking_pairing_and_terminal_faults(r
         assert (live / "paper_account.json").read_bytes() == before
         assert support.read_consumption(root, "2026-09-06", "mode_exec_star") is None
         return
-    if fault in {"missing_pre", "partial_pre"}:
+    source_failure = fault in {"missing_pre", "partial_pre", "selected_rank_12_missing_pre", "review_promotes_uncaptured"}
+    if source_failure:
         with pytest.raises(RuntimeError, match="FIRST_MINUTE_SOURCE_BLOCKED"):
             run()
         terminal = support.read_consumption_result(root, "2026-09-06", "mode_exec_star")
         assert terminal["status"] == ("source_blocked" if fault == "missing_pre" else "bought_source_blocked")
-        assert terminal["buy_count"] == (0 if fault == "missing_pre" else 3)
+        assert terminal["buy_count"] == {"missing_pre": 0, "partial_pre": 3, "selected_rank_12_missing_pre": 2,
+                                         "review_promotes_uncaptured": 3}[fault]
         assert terminal["entry_source_failures"]
+        if new_preference:
+            assert new_preference not in {r["code"] for r in terminal["entries"]}
+            assert new_preference in {r["code"] for r in terminal["entry_source_failures"]}
         before = (live / "paper_account.json").read_bytes()
     else:
         positions, claim, terminal = run()
@@ -269,10 +312,24 @@ def test_original_canonical_writer_capture_locking_pairing_and_terminal_faults(r
         assert [(r["code"], r["shares"], r["entry_price"]) for r in a] == [
             (r["code"], r["shares"], r["entry_price"]) for r in b]
         assert all(r["entry_price"] == 10.2 and r["fill_cost_evidence"]["status"] == "verified" for r in b)
+        if deep_seat:
+            assert {r["code"] for r in b} == {"000001.XSHE", new_preference or "000003.XSHE", "000012.XSHE"}
         assert sum(r["entry_cash_out"] for r in b) <= 50000
         before = (live / "paper_account.json").read_bytes()
+    if deep_seat:
+        receipt = json.loads((root / "original-run/paper-opening-high-2026-09-06.json").read_bytes())
+        assert receipt["priority_codes"] == ["000001.XSHE", "000003.XSHE", "000012.XSHE"]
+        assert receipt["reserve_codes"] == [f"{rank:06d}.XSHE" for rank in range(1, 9)]
+        assert receipt["capture_codes"] == captures[0] == list(dict.fromkeys(receipt["priority_codes"] + receipt["reserve_codes"]))
+        assert receipt["capture_adjudication"]["receipt_sha256"] == receipt["adjudication_sha256"]
+        if not new_preference:
+            assert minute_reads[:3] == receipt["priority_codes"]
+        if new_preference:
+            final = support.read_consumption(root, "2026-09-06", "mode_exec_star")["strategy_adjudication"]
+            assert final["receipt_sha256"] != receipt["adjudication_sha256"]
+            assert new_preference in final["strategy_codes"]
     # A duplicate must preserve both no-replay and the original failure status.
-    if fault in {"missing_pre", "partial_pre"}:
+    if source_failure:
         with pytest.raises(RuntimeError, match="FIRST_MINUTE_SOURCE_BLOCKED"):
             run()
     else:

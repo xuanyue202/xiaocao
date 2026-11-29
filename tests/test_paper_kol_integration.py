@@ -73,7 +73,7 @@ def runtime(tmp_path, monkeypatch):
         def now(cls, tz=None):
             return NOW.astimezone(tz) if tz else NOW.replace(tzinfo=None)
     monkeypatch.setattr(pr, "datetime", Clock)
-    monkeypatch.setattr(pr, "XiaocaoClient", lambda: object())
+    monkeypatch.setattr(pr, "XiaocaoClient", lambda **kwargs: object())
     def fills(_client, picks, *_args, **_kwargs):
         return [{**row, "_paper_fill": {"price": 10.0, "basis": "fixture-window-vwap"}}
                 for row in picks], []

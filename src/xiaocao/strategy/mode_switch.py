@@ -755,7 +755,8 @@ def plan_board_lot_orders(
         dict(row) for row in ranked_candidates[:max_candidates]
         if _num(row.get(price_key)) not in (None, 0.0)
         and str(row.get("mode_state") or "") in {ACTIVE, PROVISIONAL}
-        and not str(row.get("code") or "").endswith(".BJSE")
+        and row.get("code")
+        and not str(row["code"]).endswith(".BJSE")
     ]
     best: tuple[tuple[float, ...], list[dict[str, Any]], tuple[int, ...], list[float], list[float]] | None = None
     batch_cash = min(float(cash_limit), float(nav) * max_batch_ratio)
@@ -763,7 +764,8 @@ def plan_board_lot_orders(
         for indices in itertools.combinations(range(len(candidates)), count):
             subset = [candidates[index] for index in indices]
             modes = [str(row.get("mode") or "") for row in subset]
-            if len(modes) != len(set(modes)):
+            codes = {str(row["code"]) for row in subset}
+            if len(set(modes)) != count or len(codes) != count:
                 continue
             weights = list(weight_resolver(subset)) if weight_resolver else target_weights(
                 [str(row.get("mode_state")) for row in subset]

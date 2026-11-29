@@ -30,7 +30,7 @@ from xiaocao.api.client import XiaocaoClient  # noqa: E402
 from xiaocao.kol.publication import canonical_sha256  # noqa: E402
 from xiaocao.live import accounts, intelligence_policy, kol_policy  # noqa: E402
 from xiaocao.live import paper_decision_support as paper_support  # noqa: E402
-from xiaocao.live.book_b_workflow import adjudicate_book_b  # noqa: E402
+from xiaocao.live.book_b_workflow import adjudicate_book_b, eligible_buy_rows  # noqa: E402
 from xiaocao.research.shortline_comparison import record_selection_experiments  # noqa: E402
 from xiaocao.live.book_b_pricing import initial_limit_price  # noqa: E402
 from xiaocao.live.buy_guards import evaluate_buy_market_guard  # noqa: E402
@@ -89,6 +89,7 @@ QUALITY_AUDIT = Path("output/live/quality_governor_audit.jsonl")
 DEFAULT_STARTING_CAPITAL = 100000.0
 DEFAULT_FEE_RATE = 0.0001
 DEFAULT_DEPLOY_RATIO = 0.5
+PAPER_RESERVE_LIMIT = 8
 DEFAULT_MAX_TOTAL_EXPOSURE_RATIO = 1.0
 DEFAULT_TREND_MAX_EXPOSURE_RATIO = 1.0
 A_SHARE_TZ = ZoneInfo("Asia/Shanghai")
@@ -893,7 +894,17 @@ def _select_intelligence_picks(
     return intelligence_policy.select_buy_candidates(rows, pick_col=pick, config=config, asof=asof)
 
 
-def _mode_exec_candidate_pool(day_live: list[dict], limit: int = 8) -> list[dict]:
+def _candidate_rank(row: dict) -> tuple:
+    return (int(_num(row.get("mode_exec_candidate_rank")) or 9999),
+            -float(_num(row.get("mode_exec_score")) or 0.0), str(row.get("code") or ""))
+
+
+def _price_priority(row: dict) -> tuple:
+    selected = row.get("mode_exec_star") is True
+    return (not selected, int(_num(row.get("mode_exec_rank")) or 9999) if selected else 0)
+
+
+def _mode_exec_candidate_pool(day_live: list[dict], limit: int = PAPER_RESERVE_LIMIT) -> list[dict]:
     rows = [
         ensure_quality_fields(row) for row in day_live
         if row.get("mode_trade_eligible")
@@ -901,12 +912,19 @@ def _mode_exec_candidate_pool(day_live: list[dict], limit: int = 8) -> list[dict
         and not str(row.get("code") or "").endswith(".BJSE")
         and row.get("executable_fillable", True) is True
     ]
-    rows.sort(key=lambda row: (
-        int(_num(row.get("mode_exec_candidate_rank")) or 9999),
-        -float(_num(row.get("mode_exec_score")) or 0.0),
-        str(row.get("code") or ""),
-    ))
-    return rows[:max(0, limit)]
+    rows.sort(key=_candidate_rank)
+    reserve_count = max(0, limit)
+    # Keep every eligible adjudicated seat, including modes first represented
+    # below the reserve cutoff. Allocation still uses the original rank order.
+    return rows[:reserve_count] + eligible_buy_rows(rows[reserve_count:])
+
+
+def _opening_high_plan(day_live: list[dict]) -> dict[str, list[str]]:
+    pool = _mode_exec_candidate_pool(day_live)
+    priority = list(dict.fromkeys(row["code"] for row in sorted(eligible_buy_rows(pool), key=_price_priority)))
+    reserves = list(dict.fromkeys(row["code"] for row in pool[:PAPER_RESERVE_LIMIT]))
+    return {"priority_codes": priority, "reserve_codes": reserves,
+            "capture_codes": list(dict.fromkeys([*priority, *reserves]))}
 
 
 def _audit_intelligence_vetoes(
@@ -1158,9 +1176,7 @@ def _main_locked(a=None):
     )
     _audit_intelligence_vetoes(date_iso=a.date, pick=a.pick, selection=selection)
     if a.pick == "mode_exec_star" and intelligence_config.mode != "on":
-        # Keep the ranked top-eight pool until board-lot planning so an
-        # unrepresentable high-price name can fall through to the next name.
-        picks = _mode_exec_candidate_pool(latest_rows)
+        picks = sorted(_mode_exec_candidate_pool(latest_rows), key=_price_priority)
     else:
         picks = selection.selected
     if not picks:
@@ -1209,7 +1225,9 @@ def _main_locked(a=None):
         return
     if not a.no_wait_fill_window:
         _wait_until_fill_window_complete(a.date, a.fill_window_end, a.fill_settle_seconds)
-    client = XiaocaoClient()
+    # Read the settled minute for the entire short list without bursting the
+    # supplier. The pre/post-09:31 bracket has its own paced batch client.
+    client = XiaocaoClient(minimum_request_interval=0.5) if a.pick == "mode_exec_star" else XiaocaoClient()
     buyable, skipped = _attach_fill_prices(
         client,
         buyable,
@@ -1349,12 +1367,16 @@ def _main_locked(a=None):
                 enriched = dict(row)
                 enriched["execution_price"] = float(price)
                 ranked_fillable.append(enriched)
+        if intelligence_config.mode != "on":
+            # Reading selected names first must not re-rank the lot optimizer.
+            ranked_fillable.sort(key=_candidate_rank)
         eligible_buyable = plan_board_lot_orders(
             ranked_fillable,
             nav=settled_nav,
             cash_limit=deployable_cash,
             fee_rate=fee_rate,
             price_key="execution_price",
+            max_candidates=len(ranked_fillable) if intelligence_config.mode != "on" else PAPER_RESERVE_LIMIT,
             max_batch_ratio=deploy_ratio,
             target_scale=1.0,
             per_position_cash_cap=a.notional,
@@ -2360,10 +2382,8 @@ def _prepare_opening_high(a) -> None:
     policy = kol_policy.load_decision(ROOT/'output/live/kol_policy/decisions', 'B', 'paper',
         datetime.now(A_SHARE_TZ), **kol_policy.review_publication_fence(support))
     derived = adjudicate_book_b(rows, policy, freeze=receipt, runtime='paper', support_receipt=support)
-    # All eligible reserve candidates need cost proof, not only the final three.
-    # This is an observation plan: the writer rechecks current policy under lock.
-    eligible = _mode_exec_candidate_pool(derived.rows)
-    codes = sorted({row['code'] for row in eligible})
+    plan = _opening_high_plan(derived.rows)
+    codes = plan["capture_codes"]
     proofs = (capture_opening_high(XiaocaoClient(minimum_request_interval=1, timeout=3, retries=0),
                                   codes, a.date) if codes else {})
     a._opening_high_snapshot_sha256 = receipt["snapshot_raw_sha256"]
@@ -2375,8 +2395,10 @@ def _prepare_opening_high(a) -> None:
                "checkpoint_sha256": receipt.get("checkpoint_sha256")}
     for proof in proofs.values():
         proof["binding"] = binding
-    artifact = {"schema_version": "paper-opening-high-capture.v1", "date": a.date,
+    artifact = {"schema_version": "paper-opening-high-capture.v2", "date": a.date,
                 "binding": binding, "proofs": proofs,
+                **plan,
+                "capture_adjudication": derived.receipt,
                 'adjudication_sha256': derived.receipt['receipt_sha256'],
                 'observation_status': 'eligible_cost_capture' if codes else 'no_eligible_candidate'}
     artifact["sha256"] = canonical_sha256(artifact)

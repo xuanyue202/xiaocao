@@ -142,7 +142,9 @@ def capture_opening_high(client: object, codes: list[str], trade_date: str, *,
     preserves the resulting explicit gap, rather than reconstructing history.
     """
     now = now or (lambda: datetime.now(CHINA))
-    codes = sorted(set(codes))
+    # Quote brackets share one request. Per-stock opening-trade witnesses
+    # below must start with the caller's selected seats.
+    codes = list(dict.fromkeys(codes))
     if not codes or now().date().isoformat() != trade_date:
         return {}
     start = datetime.fromisoformat(trade_date).replace(hour=9, minute=30, second=50, tzinfo=CHINA)

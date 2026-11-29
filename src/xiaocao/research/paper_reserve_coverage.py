@@ -137,8 +137,11 @@ def observe_day(contents: dict[str, bytes], day: str) -> dict:
         signals = snapshot_rows(data, day)
         _require(refs[str(rel)] == consumer["snapshot_raw_sha256"] and len(signals) == consumer["snapshot_row_count"]
                  and frozen_rows_digest(signals) == consumer["snapshot_sha256"], "快照与盘前消费摘要不符")
-        frozen = _index([s for s in signals if s.get("book") == "B" and s.get("is_live") is True])
-        stars = {s["code"] for s in eligible_buy_rows(list(frozen.values()))}
+        original_rows = [s for s in signals if s.get("book") == "B" and s.get("is_live") is True]
+        frozen = {}
+        for row in original_rows:
+            frozen.setdefault(row["code"], []).append(row)
+        stars = {s["code"] for s in eligible_buy_rows(original_rows)}
         claim, result, entries = _original_terminal(load, day)
         _require(claim["snapshot_sha256"] == consumer["snapshot_raw_sha256"], "策略消费与盘前快照不符")
         adj = _bound(claim["strategy_adjudication"])
@@ -159,42 +162,86 @@ def observe_day(contents: dict[str, bytes], day: str) -> dict:
         capture = _bound(load(capture_path), "sha256", canonical_sha256)
         run = load(capture_path.parent / "manifest.json")
         binding = capture["binding"]
+        schema = capture["schema_version"]
         _require(run["automation"] == "morning-execute" and run["market_date"] == day and run["run_id"] == capture_path.parent.name
                  and run["automation_id"] == binding["automation_id"] == OWNER and run["thread_id"] == binding["thread_id"]
                  and binding["thread_id"] and Path(binding["run_dir"]).name == run["run_id"]
                  and binding["checkpoint_sha256"] == consumer["checkpoint_sha256"]
                  and binding["snapshot_raw_sha256"] == consumer["snapshot_raw_sha256"]
-                 and capture["date"] == day and capture["schema_version"] == "paper-opening-high-capture.v1"
-                 and capture["adjudication_sha256"] == adj["receipt_sha256"], "首分钟采价与原消费进程不符")
+                 and capture["date"] == day and schema in {"paper-opening-high-capture.v1", "paper-opening-high-capture.v2"},
+                 "首分钟采价与原消费进程不符")
         proofs = capture["proofs"]
         captured = set(proofs)
-        _require(all(p["binding"] == binding and set(p["request"]["codes"].split(",")) == captured
+        planned = captured
+        new_capture = schema == "paper-opening-high-capture.v2"
+        if new_capture:
+            prepared = _bound(capture["capture_adjudication"])
+            preferred, reserve, order = (capture[k] for k in ("priority_codes", "reserve_codes", "capture_codes"))
+            planned = set(order)
+            _require(prepared["receipt_sha256"] == capture["adjudication_sha256"]
+                     and all(prepared[k] == adj[k] for k in ("schema_version", "freeze", "book", "runtime", "baseline_codes"))
+                     and set(preferred) == {r["code"] for r in prepared["rows"] if r["star_selected"] and not r["execution_restrictions"]}
+                     and len(reserve) <= 8 and len(set(reserve)) == len(reserve) and len(set(preferred)) == len(preferred)
+                     and order == list(dict.fromkeys([*preferred, *reserve])) and captured <= planned,
+                     "采价优先名单与原始判断不符")
+        else:
+            _require(capture["adjudication_sha256"] == adj["receipt_sha256"] and slots.keys() <= captured,
+                     "首分钟采价与原消费判断不符")
+        _require(all(p["binding"] == binding and
+                     (p["request"]["codes"].split(",") == order if new_capture
+                      else set(p["request"]["codes"].split(",")) == planned)
                      for p in proofs.values()), "采价计划证券与原始请求不符")
-        _require(captured <= frozen.keys() and slots.keys() <= captured and capture["observation_status"]
-                 == ("eligible_cost_capture" if captured else "no_eligible_candidate"), "首分钟采价名单不一致")
+        _require(planned <= frozen.keys() and capture["observation_status"]
+                 == ("eligible_cost_capture" if planned else "no_eligible_candidate"), "首分钟采价名单不一致")
+        received = {code for code, proof in proofs.items() if any(
+            obs.get("raw_quote", {}).get("code") == code
+            and str(obs["raw_quote"].get("tradeDate")) == day.replace("-", "")
+            for obs in proof.get("observations", [])
+        )}
+        target_weights = adj.get("priority_target_weights")
+        if new_capture:
+            _require(isinstance(target_weights, dict) and set(target_weights) == priority, "消费时优先席位权重缺失")
+            _require(slots.keys() <= received, "已分配证券缺少原始同日采价")
+        failures = result.get("entry_source_failures")
+        _require(failures is None or isinstance(failures, list) and all(isinstance(f.get("code"), str) for f in failures),
+                 "入场成本缺证清单无效")
 
         seats = []
         for code in sorted(stars | priority | slots.keys()):
-            s = frozen[code]
+            matches = frozen[code]
+            s = matches[0]
             slot = slots.get(code)
             original_weight = s.get("mode_exec_target_weight")
-            weight = _weight(original_weight) if code in stars or original_weight is not None else None
+            weight = _weight(original_weight) if len(matches) == 1 and (code in stars or original_weight is not None) else None
+            sizing_weight = weight
+            if new_capture and len(matches) == 1:
+                value = target_weights.get(code, 0)
+                sizing_weight = _weight(value) if value is not None else None
             allocated = _weight(slot["baseline_target_weight"]) if slot else None
             approved = _shares(slot["final_shares"]) if slot else 0
             bought = _shares(entries[code]["shares"]) if code in entries else 0
             _require(bought <= approved, "成交量超出批准股数")
-            seats.append({"code": code, "name": s.get("name"), "mode": s.get("mode"),
-                          "raw_candidate_rank": s.get("mode_exec_candidate_rank"), "original_star": code in stars,
-                          "consumer_priority": code in priority, "in_cost_capture_list": code in captured,
-                          "frozen_target_weight": weight, "allocated_target_weight_before_risk": allocated,
+            seats.append({"code": code, "name": s.get("name"), "mode": s.get("mode") if len(matches) == 1 else None,
+                          "source_modes": [m.get("mode") for m in matches],
+                          "raw_candidate_rank": s.get("mode_exec_candidate_rank") if len(matches) == 1 else None,
+                          "original_star": code in stars, "consumer_priority": code in priority,
+                          "in_cost_capture_list": code in planned, "has_returned_proof": code in captured,
+                          "frozen_target_weight": weight, "sizing_reference_weight": sizing_weight,
+                          "allocated_target_weight_before_risk": allocated,
                           "allocated_shares_before_risk": _shares(slot["baseline_shares"]) if slot else 0,
                           "approved_shares": approved, "paper_bought_shares": bought})
         return {"day": day, "status": "source_blocked" if "source_blocked" in result["status"] else "observed",
-                "priority_count": len(priority), "capture_codes": sorted(captured), "seats": seats,
-                "priority_outside_capture": sorted(priority - captured),
-                "weight_increases": [r["code"] for r in seats if r["frozen_target_weight"] is not None
+                "priority_count": len(priority), "capture_codes": order if new_capture else sorted(captured), "seats": seats,
+                "priority_outside_capture": sorted(priority - planned),
+                "capture_priority_codes": preferred if new_capture else None,
+                "priority_added_since_capture": sorted(priority - set(prepared["strategy_codes"])) if new_capture else None,
+                "planned_without_observations": sorted(planned - received),
+                "terminal_entry_source_failures": failures,
+                "priority_without_slot": sorted(priority - slots.keys()),
+                "priority_with_slot_unfilled": sorted((priority & slots.keys()) - entries.keys()),
+                "weight_increases": [r["code"] for r in seats if r["sizing_reference_weight"] is not None
                                      and r["allocated_target_weight_before_risk"] is not None
-                                     and r["allocated_target_weight_before_risk"] > r["frozen_target_weight"] + 1e-8],
+                                     and r["allocated_target_weight_before_risk"] > r["sizing_reference_weight"] + 1e-8],
                 "allocation_reason": claim.get("reason"), "terminal": result["status"], "sources": refs}
     except (KeyError, ValueError, OSError, TypeError, AttributeError, ArithmeticError) as exc:
         return {"day": day, "status": "gap", "reason": str(exc), "sources": refs}
@@ -298,8 +345,8 @@ def _lot_economics(lot, pos, trades, day, as_of, seat, slot, entry, budget, scal
 
 
 def _attribution(contents, sessions, as_of):
-    eligible = [(day, r) for day in sessions if day.get("priority_outside_capture") for r in day["seats"]
-                if r["paper_bought_shares"] and (r["code"] in day["weight_increases"] or r["frozen_target_weight"] is None)]
+    eligible = [(day, r) for day in sessions if day.get("priority_without_slot") for r in day["seats"]
+                if r["paper_bought_shares"] and (r["code"] in day["weight_increases"] or r["sizing_reference_weight"] is None)]
     if not eligible:
         return [], {}
     ledgers, refs, error = [], {}, None
@@ -317,8 +364,11 @@ def _attribution(contents, sessions, as_of):
     for day, seat in eligible:
         date, code = day["day"], seat["code"]
         event = {"entry_date": date, "code": code, "name": seat["name"], "sources": day["sources"],
-                 "omitted_codes": day["priority_outside_capture"], "paper_bought_shares": seat["paper_bought_shares"],
-                 "frozen_target_weight": seat["frozen_target_weight"]}
+                 "omitted_codes": day["priority_without_slot"], "outside_capture": day["priority_outside_capture"],
+                 "paper_bought_shares": seat["paper_bought_shares"], "frozen_target_weight": seat["frozen_target_weight"],
+                 "sizing_reference_weight": seat["sizing_reference_weight"],
+                 "comparison": ("unknown_priority_weight" if seat["sizing_reference_weight"] is None else
+                                "reserve_replacement" if seat["sizing_reference_weight"] == 0 else "raised_original_seat")}
         try:
             claim, _, entries = _original_terminal(lambda path: json.loads(contents[str(path)]), date)
             slot = _index(claim["slots"])[code]
@@ -333,8 +383,8 @@ def _attribution(contents, sessions, as_of):
                      "原资金及风控绑定缺证")
             settled_nav = _number(value["initial_capital"]) + _number(value["realized_pnl"])
             _require(settled_nav > 0, "原策略分配资金无效")
-            _require(seat["frozen_target_weight"] is not None, "已买席位的原冻结权重缺失")
-            frozen_weight = _number(seat["frozen_target_weight"])
+            _require(seat["sizing_reference_weight"] is not None, "已买席位的原优先权重缺失")
+            frozen_weight = _number(seat["sizing_reference_weight"])
             final_weight = _number(seat["allocated_target_weight_before_risk"]) * scale
             event.update(approved_target_weight=float(final_weight), original_scale=float(scale),
                          original_settled_nav_cents=_fen(settled_nav))
@@ -388,19 +438,29 @@ def render(report):
             lines.append(f"- {day['day']} 交易所休市。")
         else:
             omitted = "、".join(day["priority_outside_capture"]) or "无"
+            unallocated = ("、".join(day["priority_without_slot"]) or "无") if "priority_without_slot" in day else "旧回执未单列"
             increases = []
             for r in day["seats"]:
                 if r["code"] in day["weight_increases"]:
-                    increases.append(f"{r['name'] or r['code']} {r['frozen_target_weight']:.1%}→"
+                    source_weight = r.get("sizing_reference_weight", r["frozen_target_weight"])
+                    increases.append(f"{r['name'] or r['code']} {source_weight:.1%}→"
                                      f"{r['allocated_target_weight_before_risk']:.1%}，实际买入 {r['paper_bought_shares']} 股")
-            lines.append(f"- {day['day']} 盘前消费优先 {day['priority_count']} 席，首分钟采价名单遗漏 {omitted}，"
-                         f"风控前目标权重增加 {'；'.join(increases) or '无'}。原终端 {day['terminal']}。")
+            lines.append(f"- {day['day']} 消费判断优先 {day['priority_count']} 席，采价名单外 {omitted}，"
+                         f"未获分配 {unallocated}，风控前目标权重增加 {'、'.join(increases) or '无'}。原终端 {day['terminal']}。")
+            if day.get("capture_priority_codes") is not None:
+                unread = "、".join(day["planned_without_observations"]) or "无"
+                failures = day["terminal_entry_source_failures"]
+                failed = ("、".join(r["code"] for r in failures) or "无") if failures is not None else "未单列"
+                lines.append(f"  采价时优先 {len(day['capture_priority_codes'])} 只，计划内未收到边界报价 {unread}。"
+                             f"原终端报告入场成本缺证 {failed}。")
     events = report.get("attribution_events", [])
     lines.append(f"- 自 {report.get('first_session', START.isoformat())} 跟踪漏席且实买加重的原仓，"
                  f"共 {len(events)} 条待核或已核记录，另有 {len(report.get('event_screen_gaps', []))} 个日期筛查缺证。"
                  "按原冻结权重及原风控封顶，每条独立核算余款留现金与原量的差额。")
     for event in events:
-        who = f"{event['entry_date']} {event['name'] or event['code']}"
+        label = {"reserve_replacement": "放弃候补", "raised_original_seat": "限制额外加仓",
+                 "unknown_priority_weight": "原优先权重缺证"}.get(event.get("comparison"), "原回执对照")
+        who = f"{event['entry_date']} {event['name'] or event['code']}（{label}）"
         if event["status"] == "gap":
             lines.append(f"- {who} 原仓归因缺证 {event['reason']}。")
             continue

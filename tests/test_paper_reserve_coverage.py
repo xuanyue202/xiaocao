@@ -25,7 +25,7 @@ def dump(path, row):
     path.write_text(json.dumps(row, ensure_ascii=False))
 
 
-def files(root, *, buy=True, scale=1, first_star=True, nav=20000):
+def files(root, *, buy=True, scale=1, first_star=True, nav=20000, extra_mode=False):
     snapshot = root / reserve.LIVE / "morning_bundles" / DAY / ("b" * 64) / "original/snapshot.jsonl"
     snapshot.parent.mkdir(parents=True)
     rows = [dict(code=f"{i:06d}.XSHE", date=DAY, book="B", is_live=True, name=str(i),
@@ -33,9 +33,11 @@ def files(root, *, buy=True, scale=1, first_star=True, nav=20000):
                  mode_exec_target_weight=.25 if i == 9 or (i == 1 and first_star) else 0, mode_exec_candidate_rank=i)
             for i in range(1,10)]
     codes = [r["code"] for r in rows]
+    if extra_mode:
+        rows.append({**rows[0], "mode": "C", "mode_exec_star": False, "mode_exec_target_weight": 0})
     snapshot.write_text("".join(json.dumps(r) + "\n" for r in rows))
     binding = dict(market_date=DAY, strategy_run_id="frozen", strategy_sha="f", snapshot_sha256=frozen_rows_digest(rows),
-                   snapshot_raw_sha256=hashlib.sha256(snapshot.read_bytes()).hexdigest(), snapshot_row_count=9,
+                   snapshot_raw_sha256=hashlib.sha256(snapshot.read_bytes()).hexdigest(), snapshot_row_count=len(rows),
                    checkpoint_sha256="c"*64)
     dump(root / reserve.LIVE / "morning_consumers" / f"paper-{DAY}.json",
          dict(**binding, snapshot_path=str(snapshot), published_at=DAY+"T09:26:01+08:00", status="ready"))
@@ -181,3 +183,89 @@ def test_lot_gap_never_matures_into_zero_or_cash_saving(tmp_path, fault):
     contents = {str(p.relative_to(tmp_path)):p.read_bytes() for p in [*reserve.source_paths(tmp_path,later),pp,tp]}
     event, = reserve.weekly(contents,later)["attribution_events"]
     assert event["status"] == "gap" and "costs" not in event
+
+
+def test_priority_quoted_but_unallocated_and_late_policy_remain_distinct(tmp_path):
+    files(tmp_path)
+    posted(tmp_path)
+    load = lambda path: json.loads(path.read_bytes())
+    cp = consumption_path(tmp_path, DAY, reserve.PICK)
+    rp = cp.with_suffix(".result.json")
+    claim, result = load(cp), load(rp)
+    cpick = claim["strategy_adjudication"]
+    first, last = cpick["strategy_codes"]
+    def reseal(data):
+        return signed({k: v for k, v in data.items() if k != "receipt_sha256"})
+    cpick = reseal({**cpick, "priority_target_weights": {first: .25, last: .25},
+                    "rows": [{"code": c, "star_selected": True, "execution_restrictions": []} for c in (first,last)]})
+    claim = reseal({**claim, "strategy_adjudication": cpick})
+    dump(cp, claim)
+    dump(rp, reseal({**result, "consumption_sha256": claim["receipt_sha256"],
+                     "entry_source_failures": [{"code": last, "reason": "FIRST_MINUTE_HIGH_UNPROVEN"}]}))
+    path, = (tmp_path / reserve.LIVE / "auto/runs").glob("*/*opening-high*.json")
+    c = load(path)
+    reserves = sorted(c["proofs"])
+    order = [first, last, *reserves[1:]]
+    proofs = {code: {**c["proofs"][first], "request": {"codes": ",".join(order)}} for code in order}
+    original_quote = {"raw_quote": {"code": first, "tradeDate": DAY.replace("-", "")}}
+    proofs[first]["observations"] = [original_quote]
+    c["proofs"][first]["observations"] = [original_quote]
+    def set_capture(prepared, preferred, ordered, rows):
+        fields = {**c, "schema_version": "paper-opening-high-capture.v2", "capture_adjudication": prepared,
+                  "adjudication_sha256": prepared["receipt_sha256"], "priority_codes": preferred,
+                  "reserve_codes": reserves, "capture_codes": ordered, "proofs": rows}
+        fields.pop("sha256")
+        dump(path, signed(fields, "sha256", canonical_sha256))
+    def read():
+        contents = {str(p.relative_to(tmp_path)):p.read_bytes() for p in [*reserve.source_paths(tmp_path,AS_OF),
+                    *(tmp_path / reserve.LIVE).glob("*.jsonl")]}
+        return reserve.weekly(contents, AS_OF)
+    set_capture(cpick,[first,last],order,proofs)
+    view = read()
+    day, = view["sessions"]
+    assert day["priority_outside_capture"] == [] and day["priority_without_slot"] == [last]
+    assert last in day["planned_without_observations"] and day["terminal_entry_source_failures"][0]["code"] == last
+    assert view["attribution_events"][0]["comparison"] == "raised_original_seat"
+    for key in (first, last):
+        incomplete = {code: proof for code, proof in proofs.items() if code != key}
+        set_capture(cpick,[first,last],order,incomplete)
+        session, = read()["sessions"]
+        if key == first:
+            assert session["status"] == "gap"
+        else:
+            seat = next(s for s in session["seats"] if s["code"] == last)
+            assert seat["in_cost_capture_list"] and not seat["has_returned_proof"]
+    set_capture(cpick,[first,last],order,{**proofs, first: {**proofs[first], "observations": []}})
+    assert read()["sessions"][0]["status"] == "gap"
+    # A new priority at lock time does not retrospectively belong to the earlier capture judgment.
+    prepared = reseal({**cpick,"strategy_codes":[first],"priority_target_weights":{first:.5},"rows":cpick["rows"][:1]})
+    set_capture(prepared,[first],reserves,c["proofs"])
+    day, = read()["sessions"]
+    assert day["status"] == "observed" and day["priority_added_since_capture"] == [last]
+    assert day["priority_outside_capture"] == [last]
+    # A truly selected legal name silently omitted from that same judgment is a broken source contract.
+    set_capture(cpick,[first],reserves,c["proofs"])
+    assert read()["sessions"][0]["status"] == "gap"
+
+
+def test_legacy_weekly_receipt_and_multiple_modes_keep_observable_seats(tmp_path):
+    files(tmp_path, extra_mode=True)
+    posted(tmp_path)
+    contents = {str(p.relative_to(tmp_path)):p.read_bytes() for p in [*reserve.source_paths(tmp_path,AS_OF),
+                *(tmp_path / reserve.LIVE).glob("*.jsonl")]}
+    view = reserve.weekly(contents, AS_OF)
+    day, = view["sessions"]
+    assert day["status"] == "observed"
+    a, b = day["seats"]
+    assert a["source_modes"] == ["A", "C"] and a["sizing_reference_weight"] is None
+    assert b["frozen_target_weight"] == .25
+    event, = view["attribution_events"]
+    assert event["status"] == "gap" and event["comparison"] == "unknown_priority_weight"
+
+    old = {"sessions": [{"day": DAY, "status": "observed", "priority_count": 2, "priority_outside_capture": ["B"],
+                         "weight_increases": ["A"], "terminal": "bought", "seats": [
+                             {"name": "旧票", "code": "A", "frozen_target_weight": .25,
+                              "allocated_target_weight_before_risk": .5, "paper_bought_shares": 100}]}],
+           "attribution_events": [{"entry_date": DAY, "name": "旧票", "status": "gap", "reason": "旧原仓缺分录"}]}
+    text = "\n".join(reserve.render(old))
+    assert "25.0%→50.0%" in text and "旧回执未单列" in text and "旧原仓缺分录" in text

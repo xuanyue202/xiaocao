@@ -225,6 +225,19 @@ def test_target_weights_match_dynamic_batch_contract() -> None:
     assert target_weights([ACTIVE, PROVISIONAL]) == pytest.approx([1 / 3, 1 / 6])
 
 
+def test_board_lot_planner_keeps_one_seat_per_stock_across_modes() -> None:
+    candidates = [
+        {"code": code, "mode": mode, "mode_state": ACTIVE, "execution_price": 10.0}
+        for code, mode in [("000001.XSHE", "A"), ("000001.XSHE", "B"),
+                           ("000002.XSHE", "A"), ("000003.XSHE", "C")]
+    ]
+    candidates[:0] = [{"mode": "D", "mode_state": ACTIVE, "execution_price": 10.0},
+                      {"code": "", "mode": "E", "mode_state": ACTIVE, "execution_price": 10.0}]
+    plan = plan_board_lot_orders(candidates, nav=100_000, cash_limit=50_000, fee_rate=0.0001)
+    assert [(r["code"], r["mode"]) for r in plan] == [
+        ("000001.XSHE", "B"), ("000002.XSHE", "A"), ("000003.XSHE", "C")]
+
+
 def test_board_lot_planner_accepts_research_weight_resolver() -> None:
     candidates = [
         {

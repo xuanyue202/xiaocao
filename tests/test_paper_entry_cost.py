@@ -112,7 +112,7 @@ def test_cost_policy_preserves_eligibility_and_never_falls_back_for_missing_high
 def test_real_paper_writer_pairs_cost_evidence_and_preserves_exact_once(runtime, monkeypatch, verified_cost_input):
     root, live, pr, run = runtime
     monkeypatch.setattr(pr, "_attach_fill_prices", _attach_fill_prices)
-    monkeypatch.setattr(pr, "XiaocaoClient", Client)
+    monkeypatch.setattr(pr, "XiaocaoClient", lambda **kwargs: Client())
     positions, claim, terminal = run()
     assert terminal["buy_count"] == 3
     assert {r["book"] for r in positions} == {"A", "B"}
@@ -149,7 +149,7 @@ def test_real_paper_writer_reports_missing_high_without_ledger_mutation(
 ):
     root, live, pr, run = runtime
     monkeypatch.setattr(pr, "_attach_fill_prices", _attach_fill_prices)
-    monkeypatch.setattr(pr, "XiaocaoClient", lambda: Client(**source_changes))
+    monkeypatch.setattr(pr, "XiaocaoClient", lambda **kwargs: Client(**source_changes))
     before = (live / "paper_account.json").read_bytes()
     positions, claim, terminal = run()
     assert positions == [] and terminal["buy_count"] == 0

@@ -70,6 +70,8 @@ no fabricated buy or retrospective source replacement. Book A shares B's cost;
 APP/T/funded retain their own models. Why: changing cost to improve PnL would
 change the experiment rather than repair capture.
 
+For the opening cost capture, read the ordered priority and reserve lists in the original v2 receipt. Capture every eligible selected name first and include the original top-eight reserve universe. Check attempted names, received quotes, exact cost evidence and the final consumption separately. A priority change under the lock is visible through the two dated judgments. The allocator evaluates the full eligible shortlist under its original ranking and constraints.
+
 ## Closeout
 
 Require each original child's actual receipt/ledger and separate supervisor

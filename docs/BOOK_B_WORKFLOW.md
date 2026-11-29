@@ -230,3 +230,9 @@ daily morning 先提交 baseline，再用已接受准备生成独立推荐预览
 旧批次若未归档响应文件就拒绝该 raw 回放，不能改用当前数据冒称原始输入。
 当已另行批准无可执行增量时的提前 deferred，保留所有未知条件但不花开盘时间等待模型；
 这与待审核草案、正式中性政策及实际采用是独立结果。
+
+## Paper B opening cost coverage from 2026-11-30
+
+The original Paper supervisor requests the complete set of eligible priority securities plus its eight ranked reserves. The opening quote request is shared. When a symbol needs its own trade witness or minute-price check, selected names go first. The v2 capture binds the exact requested lists to the original selection and source observations. The locked writer rechecks the current judgment, valid entry and first-minute HIGH evidence. It uses the full priced shortlist in original candidate order when allocating board lots under the existing cash, exposure and per-mode limits.
+
+The weekly review separates extra shares in an originally selected holding from a trade in a replacement. A missing pre-risk seat, an unproved price, and a zero-share final approval have different consequences for this comparison.

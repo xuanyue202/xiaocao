@@ -174,6 +174,13 @@ def adjudicate_book_b(rows: list[dict], policy: dict, *, freeze: dict,
                                else "ranked_eligible_reserve_pool_then_board_lots"),
         "authority": "explanation_only_account_and_execution_gates_required",
     }
+    if runtime == "paper":
+        weights = {}
+        for row in derived:
+            if id(row) in selected_ids:
+                code = row["code"]
+                weights[code] = row.get("mode_exec_target_weight") if code not in weights else None
+        receipt["priority_target_weights"] = weights
     receipt["receipt_sha256"] = kol_policy.decision_sha256(receipt)
     if selection is not None:
         receipt['selection'] = selection
