@@ -137,12 +137,8 @@ def check_recorded_playback(sub,manifest,item,*,reason):
             raise _catalogue_diagnostic(exc, identity, capture_id) from exc
         recordings = result.get('recordings')
         if recordings:
-            # A contiguous visible 1..N does not prove that a later part was
-            # published. Preserve the discovered source until the provider
-            # proves a complete set; never label a partial assembly complete.
-            raise _catalogue_diagnostic(
-                ReplayCatalogError('recorded_parts_completeness_unverified'), identity, capture_id,
-            )
+            # Preserve each observed part; assembly has its own completeness gate.
+            return _observe_recording_parts(sub, manifest, item, config, recordings, now)
         recording = result.get('recording')
         if recording:
             owners = [

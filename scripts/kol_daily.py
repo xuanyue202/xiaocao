@@ -2681,6 +2681,8 @@ def _capture_catalogue_queue(runtime: "DailyRuntime", coordinator: DailyCoordina
     from xiaocao.kol.recorded_flow import catalogue_delivery_mode, catalogue_discovery_enabled
 
     config_path = runtime.args.xiaocao_wechat_output_dir.parent / "native_share_bridge.json"
+    if not catalogue_discovery_enabled(config_path):
+        return {"status": "disabled"}
     with coordinator._source_locked(source):
         if not catalogue_discovery_enabled(config_path):
             return {"status": "disabled"}
