@@ -1,0 +1,204 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-27",
+  "date_basis": "提供方修改时间代理；图片本身只显示群聊时刻，不显示日历日期",
+  "kind": "吕晓彤群聊中的资本动作与风格轮动候选方法",
+  "knowledge_status": "reusable_knowledge",
+  "ingestion_status": "not_ingested",
+  "authority": 0,
+  "author": "吕晓彤",
+  "source": "百度网盘订阅分享中的吕晓彤群聊截图",
+  "evidence": [
+    {
+      "path": "/Users/xuanyue202/Documents/project/xiaocao/output/live/kol_lv_subscription/artifacts/b9dc544ad3e8d91563ec86d0f1d4680e435ed9decd2fd28039b0eb9ef6121a39/evidence.txt",
+      "sha256": "341182207be1114a5d0fbc8bc7aca2e78320e1c15dc79f5f1776ee593f9b51ee",
+      "size": 664,
+      "role": "完整稳定文字证据"
+    },
+    {
+      "path": "/Users/xuanyue202/Documents/project/xiaocao/output/live/kol_lv_subscription/artifacts/b9dc544ad3e8d91563ec86d0f1d4680e435ed9decd2fd28039b0eb9ef6121a39/browser_preview.jpg",
+      "sha256": "c9a566353bf8727062dcdc54302a93a149747a1ecb5ce51b0344fdfceb415911",
+      "size": 50642,
+      "role": "哈希绑定的提供方预览图；用于逐行视觉复核，不代表取得原始源文件字节"
+    },
+    {
+      "path": "/Users/xuanyue202/Documents/project/xiaocao/output/live/kol_lv_subscription/artifacts/b9dc544ad3e8d91563ec86d0f1d4680e435ed9decd2fd28039b0eb9ef6121a39/ocr.json",
+      "sha256": "9614a6f4d05f3f597844aaf7b0f0fd6d2ce07c80c8feae219a6529c10a71ff73",
+      "size": 14603,
+      "role": "OCR行、坐标和置信度审计"
+    },
+    {
+      "path": "/Users/xuanyue202/Documents/project/xiaocao/output/automation_audit/kol_hourly_20261130_06_01a2296e/second_image_market.json",
+      "sha256": "cf2653d37edc7feded7af6d88ef6dcf86504462c089c7ebd85f88eed6706d0d5",
+      "size": 3448,
+      "role": "最新独立事实边界；仅核对公告身份和阶段，不证明风格轮动或注销完成"
+    }
+  ],
+  "market_context_binding": {
+    "path": "/Users/xuanyue202/Documents/project/xiaocao/output/automation_audit/kol_hourly_20261130_06_01a2296e/second_image_market.json",
+    "sha256": "cf2653d37edc7feded7af6d88ef6dcf86504462c089c7ebd85f88eed6706d0d5",
+    "size": 3448,
+    "as_of": "2026-11-30T09:15:51.252899+08:00",
+    "boundary": "中国神华配售公告、中际旭创两期不同回购安排及证券身份有一手依据；当前报价、风格轮动因果、配售交割和注销完成均未验证。"
+  },
+  "summary": "可复用的不是直接把红利换成科技，而是两条权威度为零的方法线索：其一，代表性公司的融资、回购用途变更等资本动作，可能成为风格切换的催化线索，但公告、完成状态和真实相对收益必须分层核验；其二，频繁日内交易意愿下降可能减轻短线卖压并伴随反弹，但必须用成交、订单流和跨样本结果检验，不能把一句群聊感受当作市场事实。",
+  "posture": {
+    "regime": "来源把‘这一轮’明确指向红利转科技；经过一日不使该观点自动失效，但处理时没有独立盘面证据，故只能保留为当前但不确定的作者姿态，不得应用为小草当前A股姿态。",
+    "dominant_style": "科技相对红利的候选轮动方向，仅为来源观点和研究先验。",
+    "risk": "把公告等同于交割或注销完成、把个别公司事件外推为全市场风格反转、把‘没人敢T’外推为真实成交结构，都会造成因果过度推断。",
+    "style_ranking": [
+      "先确认公司资本动作的公告身份、适用股份和当前阶段",
+      "再观察红利与科技的相对强弱、成交和持续性",
+      "最后才评估该事件是否具有跨样本的风格轮动解释力"
+    ]
+  },
+  "regime_call": {
+    "horizon": "来源只写‘这一轮’，没有日历期限；时间经过本身既不能让观点自动失效，也不能证明轮动仍在延续。本草稿保留作者方向并明确当前验证缺口，只沉淀研究方法，不应用为小草当前判断。",
+    "what_would_falsify": [
+      "资本动作发生后，科技相对红利没有出现可重复的超额收益或持续性。",
+      "控制市场环境、估值与基本面后，资本动作变量不再具有解释力。",
+      "真实订单流显示日内交易意愿下降并未减少卖压，也没有提高市场延续性。"
+    ]
+  },
+  "directions": [
+    "建立资本动作事件表，区分公告、审批、交割、注销等阶段，并记录适用股份和用途。",
+    "把公司事件、风格相对收益、成交结构和市场广度分别观察，避免用一个事件替代全部证据。",
+    "用多事件、多窗口的相对收益和订单流检验‘资本动作触发风格轮动’与‘少T带来反弹’两个候选假设。"
+  ],
+  "stocks": [
+    {
+      "name": "中国神华（A股601088、H股01088）",
+      "role": "来源用于解释红利向科技切换的事件线索；不是来源中的买入推荐。",
+      "authority": 0
+    },
+    {
+      "name": "中际旭创（A股300308）",
+      "role": "来源用于解释科技风格转折的事件线索；官方材料只证明回购与拟注销安排，不证明注销已经完成。",
+      "authority": 0
+    }
+  ],
+  "method_principles": [
+    "资本动作研究必须区分公告、审批、交割和完成，不用计划替代结果。",
+    "个别代表公司事件只能作为风格轮动的候选催化，必须再验证板块相对收益、成交、广度和持续性。",
+    "市场情绪描述要转化为可观测变量，例如换手、日内卖压、订单流和上涨延续性，而不是把口语判断当作事实。",
+    "条件句与确定句必须分开记录；‘如果科技反转’不能被后续更强表达倒写成此前已经确认反转。"
+  ],
+  "exit_lessons": [
+    "若科技相对红利没有持续占优，或公司动作未完成、市场将其按其他逻辑定价，应撤销风格切换先验。",
+    "若真实成交和订单流不支持卖压下降，应停止沿用‘没人敢T所以市场上涨’的解释。"
+  ],
+  "hypotheses": [],
+  "timing_notes": [
+    "群聊截图内可见的投资发言集中在10:43至11:39，图片不显示日历日期；2026年11月27日来自提供方修改时间代理。",
+    "来源的‘这一轮’没有给出日历期限；处理时间为2026年11月30日，不能仅因经过一天判定失效，也不能在缺少盘面验证时把不确定方向升级为执行指令。",
+    "底部10:41仅见头像和时间，消息主体被预览裁切；不得将不可见内容纳入知识。"
+  ],
+  "typo_corrections": [
+    {
+      "raw": "吕晓影／吕晓彩／吕晓形",
+      "normalized": "吕晓彤",
+      "reason": "哈希绑定预览图中的作者名清楚，OCR低分和形近字导致误识；Agent视觉复核，不是人工确认。"
+    },
+    {
+      "raw": "135",
+      "normalized": "11:35",
+      "reason": "预览图清楚显示该行为11:35时刻标签。"
+    },
+    {
+      "raw": "神华都看不下去了。你们这么看得起我，那我就不客",
+      "normalized": "神华都看不下去了。你们这么看得起我，那我就不客气了",
+      "reason": "原图句末‘气了’清楚可见，稳定OCR文本在‘不客’处截断。"
+    }
+  ],
+  "decision_trace": [
+    {
+      "observation": "吕晓彤先以‘如果这一轮科技反转’提出条件性判断，并把神华视为催化来源。",
+      "inference": "资本动作可以作为风格轮动的候选事件线索，但条件句不证明反转已经发生。",
+      "action": "保留条件、事件和反证要求，只形成权威度为零的研究方法。"
+    },
+    {
+      "observation": "他随后把神华配售与中际回购拟注销并列为‘这一轮转折’，并给出‘红利卒，科技大兴’的更强方向判断。",
+      "inference": "同一来源从条件性催化升级为确定性风格判断；研究上应将事件身份、完成阶段和市场结果分层验证。",
+      "action": "不把配售公告当作交割完成，不把拟注销当作注销完成，也不把风格因果当作已验证事实。"
+    },
+    {
+      "observation": "他称‘没人敢T了市场就起来了’。",
+      "inference": "这是一条关于日内交易意愿、卖压与反弹的候选微观结构因果链。",
+      "action": "只有在真实成交、订单流和跨样本检验支持时，才允许把该链条升级为策略证据。"
+    }
+  ],
+  "judgment_heuristics": [
+    "遇到资本动作驱动的风格判断时，先做事件阶段核对，再做相对收益与成交确认，最后才谈配置。",
+    "把条件性陈述、确定性陈述和修辞性表达分开保存，避免不确定性被流畅摘要抹掉。",
+    "口语化市场因果必须落到可观测指标和反事实样本，单次行情叙述不能成为永久规则。"
+  ],
+  "deduplication_review": {
+    "status": "reviewed_against_current_ledger_no_new_hypothesis",
+    "ledger": {
+      "path": "/Users/xuanyue202/Documents/project/xiaocao/reference/experience/xiaocao_hypotheses.jsonl",
+      "sha256": "f3243d311d86d7b88bd52932900f76420177799fbed6dba50f78895bc91728ae",
+      "size": 584463,
+      "read_scope": "完整读取当前账本至EOF，并对资本动作、红利与科技分化、回购状态转移、日内T与反弹近义项定向复核"
+    },
+    "candidate_assessments": [
+      {
+        "topic": "资本动作与科技相对红利风格切换",
+        "provenance": "SYSTEM去重判断；来源只提供神华配售、中际回购拟注销与风格转折的作者归因",
+        "source_basis": [
+          "神华配售和中际回购注销是这一轮转折",
+          "红利卒，科技大兴！"
+        ],
+        "related_existing_ids": [
+          "XH-075",
+          "XH-113",
+          "XH-212",
+          "XH-214",
+          "XH-383",
+          "XH-388"
+        ],
+        "dedup_boundary": "XH-113已要求把配售与盈利、估值和股东回报分开；XH-383已把现金回馈与研发再投入转成红利和成长分化框架；XH-388已覆盖回购从公告、购回到拟注销等公开状态转移，XH-212和XH-214覆盖配售稀释及跨市场资本配置。当前来源只有单一复合事件叙述，尚不足以新增独立候选。若未来研究该事件链，必须使用同一可得信息时钟、等额资金、相同交易时点和交易成本，采用时间切分样本外检验并禁止用交割或注销后结果回填公告日。",
+        "decision": "no_new_hypothesis"
+      },
+      {
+        "topic": "日内T操作意愿下降与市场反弹延续",
+        "provenance": "SYSTEM去重判断；来源只提供一次过去时盘中因果评论",
+        "source_basis": [
+          "没人敢T了市场就起来了"
+        ],
+        "related_existing_ids": [
+          "XH-025",
+          "XH-075",
+          "XH-361"
+        ],
+        "dedup_boundary": "XH-025已比较趋势主升浪中做T与买入持有，XH-361研究轮动行情的盘中反弹时序；现有条目未精确等同于市场范围的‘少T导致上涨’，但本次来源没有‘没人敢T’的可观测定义、成交或订单流，仅凭单场回顾不足以登记新候选。若未来补证，需预注册日内回转代理与观察时点，按等额资金和一致交易时钟扣除成本，做时间切分样本外检验并避免用收盘上涨反推盘中少T。",
+        "decision": "no_new_hypothesis"
+      }
+    ],
+    "new_distinct_candidates": [],
+    "reason": "两条来源逻辑仍可作为方法原则留档，但一条被多个既有资本配置候选覆盖，另一条缺少可操作定义且只有单次叙述；本次不新建或摄取假设。"
+  },
+  "action_summary": {
+    "posture_update": "不应用：吕晓彤属于其他作者，本条不得修改小草posture_current或REGIME_TIMELINE。",
+    "playbook_update": "no_change：只形成权威度为零的方法原则，未通过研究与人工门。",
+    "hypothesis_update": "no_change：完整读取当前假设账本并完成近义去重，本次没有足够独立、可操作的新假设。",
+    "audit_evidence": "完整读取并绑定群聊文字、哈希预览图、OCR和最新市场事实文件；另完整读取当前假设账本至EOF，只做去重核对、不写账本；来源因果与系统事实边界分开。",
+    "instrumentation_todo": "若获授权，建立资本动作阶段、风格相对收益、成交广度、日内回转交易代理和订单流的研究面板。",
+    "routing": [
+      "authority_0_durable_knowledge",
+      "attributed_distillation_only",
+      "no_posture_update",
+      "no_new_hypothesis_after_full_ledger_dedup",
+      "research_and_human_gate_required"
+    ]
+  },
+  "provenance": {
+    "analysis_request_sha256": "76150becd15fc38e005a87d7bfeb8a428e6a9a95af593e95afd762465105b36f",
+    "packet_sha256": "938105e56aa819d65e71378d258ee52efa27ca733020b2dcbe6accef4e823374",
+    "evidence_sha256": "341182207be1114a5d0fbc8bc7aca2e78320e1c15dc79f5f1776ee593f9b51ee",
+    "original_evidence_sha256": "c9a566353bf8727062dcdc54302a93a149747a1ecb5ce51b0344fdfceb415911",
+    "market_evidence_sha256": "cf2653d37edc7feded7af6d88ef6dcf86504462c089c7ebd85f88eed6706d0d5",
+    "market_evidence_size": 3448,
+    "household_context_sha256": null,
+    "durable_contract_sha256": "44b6316a5631ff1f29d47b962a578dfb2247d636cde0a5a4fa5d00aeb1b550b8"
+  }
+}
