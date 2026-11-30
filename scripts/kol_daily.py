@@ -4774,18 +4774,33 @@ class DailyRuntime:
 
     def xiaocao_catalogue_media(self, resource: str, day: str) -> dict[str, Any]:
         """Validate one entitled catalogue video while transfer is unavailable."""
+        from xiaocao.kol.catalogue_source import validate_catalogue_item
         from xiaocao.kol.recorded_flow import scan_catalogue
 
         sub = self._xiaocao_subscription()
         manifest = sub._load()
-        scan = scan_catalogue(sub, manifest, check_session=True, exact_resource=(resource, day))
-        if scan is None:
-            raise DailyError("exact catalogue media requires recorded-course mode")
-        identities = scan["available_identities"]
-        if len(identities) != 1:
-            return {"status": "waiting", "code": "exact_catalogue_item_unavailable",
-                    "held": scan["held"], "resource_id": resource, "event_date": day}
-        identity = identities[0]
+        bound = []
+        for item in manifest["items"].values():
+            source = item.get("catalogue_source") or {}
+            if ((source.get("resource_id"), source.get("source_event_date")) == (resource, day)
+                and item.get("activated") and item.get("capture_job_id")):
+                validate_catalogue_item(item, item["identity"])
+                bound.append(item["identity"])
+        if len(bound) > 1:
+            raise DailyError("exact catalogue resource has multiple bound captures")
+        if bound:
+            identity = bound[0]
+        else:
+            scan = scan_catalogue(sub, manifest, check_session=True, exact_resource=(resource, day))
+            if scan is None:
+                raise DailyError("exact catalogue media requires recorded-course mode")
+            identities = scan["available_identities"]
+            if len(identities) != 1:
+                return {"status": "waiting", "code": "exact_catalogue_item_unavailable",
+                        "held": scan["held"], "unresolved": [
+                            row for row in scan["unresolved"] if row["resource_id"] == resource
+                        ], "resource_id": resource, "event_date": day}
+            identity = identities[0]
         while True:
             result = sub.run_once(
                 opencli_session=self.args.xiaocao_enrichment_session,

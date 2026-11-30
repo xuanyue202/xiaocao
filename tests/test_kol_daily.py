@@ -10106,3 +10106,28 @@ def test_catalogue_login_notice_can_fire_again_after_verified_session(tmp_path):
     assert notify()
     assert len(notices) == 2
     assert any(row["event"] == "blocker_cleared" and row["slot"] == slot for row in coordinator.events())
+
+
+def test_catalogue_media_resumes_a_bound_download_without_browser_login(monkeypatch):
+    from xiaocao.kol import recorded_flow
+    from xiaocao.kol.catalogue_source import catalogue_source
+
+    resource = "v_6b0c3875e4b0694c5c20bf28"
+    source = catalogue_source({
+        "resource_id": resource, "course_id": "course_Example", "duration_seconds": 15162,
+        "title": "11月29日复盘大师班直播YJ(47)-2026-11-29 21:45:04",
+    }, app_id="app123", observed_at="2026-11-30T09:00:00+08:00")
+    identity = source["identity"]
+    item = {"identity": identity, "catalogue_source": source,
+            "capture_job_id": "kol-original", "activated": True}
+    monkeypatch.setattr(recorded_flow, "scan_catalogue",
+                        lambda *a, **k: pytest.fail("bound media must not depend on current catalogue login"))
+    runtime = kol_daily_script.DailyRuntime.__new__(kol_daily_script.DailyRuntime)
+    runtime.args = SimpleNamespace(xiaocao_enrichment_session="test", opencli_profile=None)
+    calls = []
+    runtime._xiaocao_subscription = lambda: SimpleNamespace(
+        _load=lambda: {"items": {identity: item}},
+        run_once=lambda **options: calls.append(options) or {"status": "media_validated"},
+    )
+    assert runtime.xiaocao_catalogue_media(resource, "2026-11-29")["status"] == "media_validated"
+    assert len(calls) == 1 and calls[0]["only_identity"] == identity and calls[0]["media_only"]

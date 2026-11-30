@@ -2806,3 +2806,32 @@ def test_existing_sniffer_status_timeout_preserves_capture_and_transport_classif
     assert failure.value.diagnostic_category == 'transport_error'
     assert service.capture_store.latest()['job_id'] == original['capture_job_id']
     assert len([row for row in service.events() if row['event']=='capture_armed']) == 1
+
+
+@pytest.mark.parametrize("same_file", [True, False])
+def test_claimed_catalogue_download_reuses_only_fully_bound_provider_task(tmp_path, same_file):
+    resource = "v_6b0c3875e4b0694c5c20bf28"
+    labels = {
+        "recorded_resource_id": resource, "recorded_media_file_id": "123456789" if same_file else "987654321",
+        "capture_id": "recording", "type": "live_capture", "compress": "true",
+    }
+    task = {"id": "existing-task", "status": "running", "meta": {"labels": labels}}
+    sniffer = SimpleNamespace(
+        complete_tasks_for_reconciliation=lambda: [task],
+        tasks=lambda: [task],
+        start_download=lambda *_: pytest.fail("claimed download must reuse or block"),
+    )
+    store = CaptureJobStore(tmp_path / "capture.jsonl")
+    capture = store.transition(
+        store.arm([]), "download_claimed", status="download_claimed",
+        candidate={"id": "recording"}, source_catalogue={"resource_id": resource},
+        expected_media_file_id="123456789",
+    )
+    service = XiaocaoLiveService(tmp_path / "live", capture_ledger=store.path, sniffer_client=sniffer)
+    if same_file:
+        resumed = service.advance_capture(capture["job_id"])
+        assert resumed["status"] == "downloading" and resumed["download_task_id"] == "existing-task"
+    else:
+        with pytest.raises(EnrichmentError, match="conflicts with an existing task"):
+            service.advance_capture(capture["job_id"])
+        assert store.latest(capture["job_id"]) == capture

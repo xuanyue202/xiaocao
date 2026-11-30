@@ -1488,8 +1488,24 @@ class XiaocaoLiveService:
                 ),
             )
         if current.get("status") == "download_claimed":
-            tasks = self.sniffer.tasks()
+            catalogue = current.get("source_catalogue")
+            tasks = (self.sniffer.complete_tasks_for_reconciliation()
+                     if catalogue else self.sniffer.tasks())
             matches = self._matching_tasks(current, tasks)
+            if catalogue:
+                exact = []
+                for task in tasks:
+                    meta = task.get("meta") or {}
+                    labels = meta.get("labels") or (meta.get("req") or {}).get("labels") or {}
+                    same_resource = labels.get("recorded_resource_id") == catalogue["resource_id"]
+                    same_file = labels.get("recorded_media_file_id") == current["expected_media_file_id"]
+                    same_capture = labels.get("capture_id") == current["candidate"]["id"]
+                    if not (same_resource or same_file or same_capture):
+                        continue
+                    if not (same_resource and same_file and same_capture and task in matches):
+                        raise EnrichmentError("catalogue download claim conflicts with an existing task")
+                    exact.append(task)
+                matches = exact
             source_task_id = str(current.get("source_task_id") or "")
             if source_task_id:
                 source_matches = [
