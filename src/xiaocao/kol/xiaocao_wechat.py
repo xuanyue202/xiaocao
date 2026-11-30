@@ -840,11 +840,14 @@ class XiaocaoLiveCaptureDriver:
                         'status': capture['status'],
                         'user_resume_required': capture.get('user_resume_required', False),
                     }
-                media = service.validate_media(capture_job_id)
-                cleanup = service.cleanup_sniffer(capture_job_id=capture_job_id)
+                from .xiaocao_handoff_cleanup import uploaded_media_after_local_cleanup
+
+                archived = uploaded_media_after_local_cleanup(service, capture_job_id)
+                media = archived[0] if archived else service.validate_media(capture_job_id)
+                cleanup = {"status": "cleanup_completed"} if archived else service.cleanup_sniffer(capture_job_id=capture_job_id)
                 return {
                     'status': 'media_validated', 'capture_job_id': capture_job_id,
-                    'existing_media': media.get('idempotent_replay') is True,
+                    'existing_media': bool(archived) or media.get('idempotent_replay') is True,
                     'media_sha256': media['media_sha256'], 'media_size_bytes': media['media_size_bytes'],
                     'media_duration_seconds': media['media_duration_seconds'],
                     'cleanup_status': cleanup['status'],
@@ -1189,16 +1192,23 @@ class XiaocaoLiveCaptureDriver:
         if capture.get("media_repair"):
             if capture.get("status") != "downloaded":
                 return None
-            media_sha = service.validate_media(capture_job_id)["media_sha256"]
+            from .xiaocao_handoff_cleanup import uploaded_media_after_local_cleanup
+            archived = uploaded_media_after_local_cleanup(service, capture_job_id)
+            media_sha = (archived[0] if archived else service.validate_media(capture_job_id))["media_sha256"]
         return next((event for event in reversed(service.events())
             if event.get("event") == "cloud_handoff_published"
             and event.get("capture_job_id") == capture_job_id
             and (media_sha is None or event.get("media_sha256") == media_sha)), None)
 
     def validate_handoff_media(self, identity: str, capture_job_id: str, capsule: dict[str, Any]) -> None:
-        """Revalidate local bytes before the first external mailbox effect."""
+        """Validate local bytes or the exact durable upload and cleanup proof."""
+        from .xiaocao_handoff_cleanup import uploaded_media_after_local_cleanup
+
         service = self._service(identity)
-        media = service.validate_media(capture_job_id)
+        archived = uploaded_media_after_local_cleanup(service, capture_job_id)
+        media = archived[0] if archived else service.validate_media(capture_job_id)
+        if archived and archived[1].get("job_id") != capsule.get("netdisk_job_id"):
+            raise EnrichmentError("Xiaocao uploaded media does not match its capsule")
         for field in ("capture_job_id", "media_sha256", "media_size_bytes", "media_duration_seconds"):
             if media.get(field) != capsule.get(field):
                 raise EnrichmentError("Xiaocao handoff media no longer matches its capsule")
@@ -1235,7 +1245,7 @@ class XiaocaoWechatLiveSubscription:
         playback_route: str = XIAOCAO_PLAYBACK_ROUTE_WECHAT_MINI_PROGRAM,
         clock: Callable[[], datetime] | None = None,
         human_entry_session_id: str | None = None,
-        after_handoff: Callable[..., dict[str, Any]] | None = None,
+        before_handoff: Callable[..., dict[str, Any]] | None = None,
     ):
         self.output_dir = Path(output_dir).expanduser().resolve()
         self.manifest_path = self.output_dir / "manifest.json"
@@ -1243,7 +1253,7 @@ class XiaocaoWechatLiveSubscription:
         self.history_reader = history_reader
         self.browser_exchange = browser_exchange
         self.handoff_exchange = handoff_exchange or browser_exchange
-        self.after_handoff = after_handoff
+        self.before_handoff = before_handoff
         self.capture_driver = capture_driver
         self.contact = str(contact)
         self.password = str(password)
@@ -1821,6 +1831,7 @@ class XiaocaoWechatLiveSubscription:
     ) -> dict[str, Any]:
         capsule = self._load_handoff(item)
         self.capture_driver.validate_handoff_media(item["identity"], item["capture_job_id"], capsule)
+        cleanup = self.before_handoff(item, capsule) if self.before_handoff else None
         media_basename = str(capsule.get("media_basename") or "").strip()
         if (
             not media_basename
@@ -1858,7 +1869,6 @@ class XiaocaoWechatLiveSubscription:
             mailbox_content_sha256=str(response["content_sha256"]),
             mailbox_readback_status=str(response["mailbox_outcome"]),
         )
-        cleanup = self.after_handoff(completed, capsule) if self.after_handoff else None
         return {
             "status": "no_update",
             "handoff_dispatched": True,

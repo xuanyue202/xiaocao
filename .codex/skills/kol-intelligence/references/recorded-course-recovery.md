@@ -70,8 +70,8 @@ remote writer accepts the date-only catalogue capsule. Its verified transcript
 can be retained while publication-time evidence is unresolved. Never treat
 the observation time as original publication or trigger decisions from it.
 Use the normal OpenCLI Netdisk adapter and same-ID mailbox readback. Run the
-exact capture acceptance and existing U7 cleanup only when all their evidence
-is available.
+existing U7 cleanup after exact cloud video readiness, before mailbox Handoff.
+A later full local capture acceptance recheck requires the verified restored bytes.
 
 ## Browser transport recovery through OpenCLI
 

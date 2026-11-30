@@ -4770,19 +4770,24 @@ class DailyRuntime:
             f"{progress.details['readback_operation']}"
         )
 
-    def _xiaocao_handoff_cleanup(self, item, capsule) -> dict[str, Any]:
-        from xiaocao.kol.xiaocao_handoff_cleanup import cleanup_local_handoff_media
+    def _remove_xiaocao_uploaded_media(self, identity, capture_id, *, standalone_dir=None) -> dict[str, Any]:
+        from xiaocao.kol.xiaocao_handoff_cleanup import cleanup_uploaded_media
         from xiaocao.yangsheng.native import CaptureError
 
-        capture = XiaocaoLiveCaptureDriver(
-            self.args.xiaocao_wechat_output_dir, decision_output=self.args.decision_output_dir,
-        )
-        service = capture._service(item["identity"])
-        try:
-            result = cleanup_local_handoff_media(
-                self.args.xiaocao_wechat_output_dir, item, capsule, service,
-                self._mailbox().read_published_handoff,
+        root = self.args.xiaocao_wechat_output_dir
+        shared = root.parent.parent
+        capture = XiaocaoLiveCaptureDriver(root, decision_output=self.args.decision_output_dir,
+                                           netdisk_output=shared / "kol_netdisk_enrichment")
+        if standalone_dir is None:
+            service = capture._service(identity)
+        else:
+            service = XiaocaoLiveService(
+                standalone_dir, capture_ledger=shared / "kol_capture_jobs.jsonl",
+                netdisk_output=shared / "kol_netdisk_enrichment",
+                decision_output=self.args.decision_output_dir,
             )
+        try:
+            result = cleanup_uploaded_media(root, identity or capture_id, capture_id, service)
         except (EnrichmentError, CaptureError) as exc:
             code = str(exc)
             result = {"status": "retained", "reason": code if re.fullmatch(r"local_media_[a-z_]+", code)
@@ -4790,31 +4795,36 @@ class DailyRuntime:
         except (OSError, subprocess.SubprocessError, ValueError, KeyError):
             result = {"status": "retained", "reason": "local_media_path_or_evidence_unverified"}
         if result.get("status") == "retained":
-            service._append("local_handoff_media_retained", capture_job_id=item["capture_job_id"],
-                            handoff_id=capsule["handoff_id"], reason=result["reason"])
+            service._append("local_cloud_media_retained", capture_job_id=capture_id,
+                            reason=result["reason"])
         return result
 
+    def _xiaocao_upload_cleanup(self, item, _capsule) -> dict[str, Any]:
+        return self._remove_xiaocao_uploaded_media(item["identity"], item["capture_job_id"])
+
     def reconcile_xiaocao_local_media(self, *, apply_cleanup: bool) -> dict[str, Any]:
+        from xiaocao.kol.enrichment_store import EnrichmentJobStore
         from xiaocao.kol.xiaocao_handoff_cleanup import audit_local_capture_files
 
         root = self.args.xiaocao_wechat_output_dir
-        rows = audit_local_capture_files(root, shared_ledger=root.parent.parent / "kol_capture_jobs.jsonl")
-        candidates = [row for row in rows if row["present"] and row["handoff"]]
+        shared = root.parent.parent
+        rows = audit_local_capture_files(
+            root, shared_ledger=shared / "kol_capture_jobs.jsonl",
+            netdisk_rows=EnrichmentJobStore(shared / "kol_netdisk_enrichment").read(),
+        )
+        candidates = [row for row in rows if row["cloud_ready"]]
         results = []
-        if apply_cleanup and candidates:
-            sub = self._xiaocao_subscription()
-            manifest = sub._load()
+        if apply_cleanup:
             for row in candidates:
-                item = manifest["items"][row["identity"]]
-                try:
-                    result = self._xiaocao_handoff_cleanup(item, sub._load_handoff(item))
-                except (EnrichmentError, OSError, ValueError, KeyError):
-                    result = {"status": "retained", "reason": "local_media_handoff_binding_unverified"}
+                standalone = Path(row["event_dir"]) if row["identity"] is None else None
+                result = self._remove_xiaocao_uploaded_media(
+                    row["identity"], row["capture_job_id"], standalone_dir=standalone,
+                )
                 results.append({**row, **result})
         return {
             "handoff_media_already_absent": sum(row["handoff"] and not row["present"] for row in rows),
-            "handoff_media_present": candidates, "cleanup_results": results,
-            "pending_handoff_media_present": [row for row in rows if row["present"] and not row["handoff"]],
+            "uploaded_media_present": candidates, "cleanup_results": results,
+            "unverified_upload_media_present": [row for row in rows if row["present"] and not row["cloud_ready"]],
         }
 
     def _xiaocao_subscription(self) -> XiaocaoWechatLiveSubscription:
@@ -4834,7 +4844,7 @@ class DailyRuntime:
             history_reader=history,
             browser_exchange=_read_agent_json,
             handoff_exchange=self.publish_mailbox_handoff,
-            after_handoff=self._xiaocao_handoff_cleanup,
+            before_handoff=self._xiaocao_upload_cleanup,
             capture_driver=capture,
             contact=self.args.xiaocao_wechat_contact,
             password=self.args.xiaocao_live_password,
@@ -4934,7 +4944,7 @@ class DailyRuntime:
         subscription = XiaocaoWechatLiveSubscription(self.args.xiaocao_wechat_output_dir,
             history_reader=history, browser_exchange=_read_agent_json,
             handoff_exchange=self.publish_mailbox_handoff, capture_driver=capture,
-            after_handoff=self._xiaocao_handoff_cleanup,
+            before_handoff=self._xiaocao_upload_cleanup,
             contact=self.args.xiaocao_wechat_contact, password=self.args.xiaocao_live_password,
             human_entry_session_id=self._human_entry_session_id,
             playback_route=XIAOCAO_PLAYBACK_ROUTE_WECHAT_MINI_PROGRAM)
@@ -5015,7 +5025,7 @@ class DailyRuntime:
             history_reader=lambda: {},
             browser_exchange=_read_agent_json,
             handoff_exchange=self.publish_mailbox_handoff,
-            after_handoff=self._xiaocao_handoff_cleanup,
+            before_handoff=self._xiaocao_upload_cleanup,
             capture_driver=capture,
             contact=self.args.xiaocao_wechat_contact,
             password=self.args.xiaocao_live_password,
@@ -5037,7 +5047,7 @@ class DailyRuntime:
             history_reader=lambda: {},
             browser_exchange=_read_agent_json,
             handoff_exchange=self.publish_mailbox_handoff,
-            after_handoff=self._xiaocao_handoff_cleanup,
+            before_handoff=self._xiaocao_upload_cleanup,
             capture_driver=capture,
             contact=self.args.xiaocao_wechat_contact,
             password=self.args.xiaocao_live_password,
@@ -5678,7 +5688,7 @@ def main() -> int:
     )
     parser.add_argument("--source-identity")
     parser.add_argument("--apply-media-cleanup", action="store_true",
-                        help="Apply exact completed-Handoff cleanup; default is ledger audit")
+                        help="Apply exact completed-upload cleanup; default is ledger audit")
     parser.add_argument("--xiaocao-catalogue-media", nargs=2, metavar=("RESOURCE", "DATE"),
                         help="Validate one exact catalogue recording locally without dispatching a transfer")
     parser.add_argument("--recorded-terminal-binary", type=Path)
@@ -6113,15 +6123,15 @@ def main() -> int:
                 _print({"mailbox_reconciliation": mailbox_reconciliation})
             try:
                 media_audit = runtime.reconcile_xiaocao_local_media(apply_cleanup=False)
-                if media_audit["handoff_media_present"]:
+                if media_audit["uploaded_media_present"]:
                     with service._source_locked("xiaocao_wechat_live"):
                         media_cleanup = runtime.reconcile_xiaocao_local_media(apply_cleanup=True)
                     if media_cleanup["cleanup_results"]:
-                        _print({"local_handoff_media_cleanup": media_cleanup["cleanup_results"]})
+                        _print({"uploaded_local_media_cleanup": media_cleanup["cleanup_results"]})
             except SourceExecutionBusy:
                 pass
             except (EnrichmentError, OSError, ValueError, KeyError):
-                _print({"local_handoff_media_cleanup": {"status": "retained", "reason": "media_audit_unverified"}})
+                _print({"uploaded_local_media_cleanup": {"status": "retained", "reason": "media_audit_unverified"}})
             result = service.run(
                 [
                     SourceAdapter(**source).coordinator_entry()

@@ -81,131 +81,153 @@ def _remove_exact_file(path: Path, size: int, sha256: str, before_delete, *, not
         os.close(parent)
 
 
-def cleanup_local_handoff_media(subscription_dir, item, capsule, service, read_mailbox, *,
-                                not_open=_not_open):
-    """Require the caller to retain the canonical Xiaocao source slot."""
-    from .xiaocao_capture_acceptance import _inspect_identity
+def _cloud_receipt_digest(receipt: dict) -> str:
+    body = json.dumps(receipt, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
+def _ready_upload(rows, media: dict) -> dict | None:
+    sha = str(media.get("media_sha256") or "")
+    if not re.fullmatch(r"[a-f0-9]{64}", sha):
+        return None
+    job_id = f"kol-netdisk-{sha[:16]}"
+    path = media.get("media_path")
+    latest = {r["job_id"]: r for r in rows if r.get("video_path") == path or r.get("job_id") == job_id}
+    ready = latest.get(job_id) or {}
+    proof = ready.get("browser_evidence") or {}
+    basename = media.get("media_basename")
+    if (not path or not basename or Path(path).name != basename
+        or ready.get("event") != "netdisk_video_ready" or ready.get("status") != "video_ready"
+        or ready.get("provider") != "baidu_consumer_page"
+        or ready.get("video_path") != path or ready.get("video_sha256") != sha
+        or ready.get("video_basename") != basename
+        or type(media.get("media_size_bytes")) is not int or media["media_size_bytes"] <= 0
+        or ready.get("video_size_bytes") != media["media_size_bytes"]
+        or ready.get("source_mode") not in {"uploaded", "existing"}
+        or proof.get("target_name") != basename or proof.get("visible_state") != "video_present"
+        or not re.fullmatch(r"[a-f0-9]{64}", str(proof.get("snapshot_sha256") or ""))
+        or any(row.get("status") != "video_ready" for row in latest.values())):
+        return None
+    return ready
+
+
+def _bound_media(service, capture_id: str) -> tuple[dict, dict]:
+    capture = service.capture_store.latest(capture_id) or {}
+    media = service._event("media_validated", capture_job_id=capture_id) or {}
+    path = Path(str(media.get("media_path") or ""))
+    sha = str(media.get("media_sha256") or "")
+    if (capture.get("status") != "downloaded" or capture.get("user_resume_required")
+        or capture.get("media_path") != str(path) or not path.is_absolute()
+        or not re.fullmatch(r"[a-f0-9]{64}", sha)
+        or service._event("media_integrity_rejected", capture_job_id=capture_id, media_sha256=sha)):
+        raise EnrichmentError("local_media_capture_binding_unverified")
+    return capture, media
+
+
+def uploaded_media_after_local_cleanup(service, capture_id: str) -> tuple[dict, dict] | None:
+    """Reopen the exact upload/deletion proof without accepting unknown missing files."""
+    rows = service.events()
+    relevant = [
+        r for r in rows if r.get("capture_job_id") == capture_id
+        and r.get("event") in {"local_cloud_media_deleted", "local_cloud_media_deletion_claimed"}
+    ]
+    if not relevant:
+        return None
+    _capture, media = _bound_media(service, capture_id)
+    if _path_exists(Path(media["media_path"])):
+        return None
+    ready = _ready_upload(service.netdisk.store.read(), media)
+    proof = relevant[-1]
+    expected = {
+        "media_sha256": media["media_sha256"], "media_path": media["media_path"],
+        "media_size_bytes": media["media_size_bytes"], "netdisk_job_id": (ready or {}).get("job_id"),
+        "netdisk_receipt_sha256": _cloud_receipt_digest(ready) if ready else None,
+    }
+    if ready is None or any(proof.get(k) != v for k, v in expected.items()):
+        raise EnrichmentError("local_media_deletion_receipt_unverified")
+    if proof.get("event") == "local_cloud_media_deleted" and proof.get("local_path_absent") is not True:
+        raise EnrichmentError("local_media_deletion_receipt_unverified")
+    return media, ready
+
+
+def cleanup_uploaded_media(lease_root, identity, capture_id, service, *, not_open=_not_open):
+    """Require a completed Baidu upload. The caller holds the canonical source slot."""
     from xiaocao.yangsheng.capture import lifecycle_lease
 
-    identity, capture_id = item["identity"], item["capture_job_id"]
-    bundle = {"identity": identity, "capture_job_id": capture_id}
-    handoff = capsule["handoff_id"]
-    content = item.get("mailbox_content_sha256")
-    sha, size = capsule["media_sha256"], capsule["media_size_bytes"]
-    netdisk_id = capsule["netdisk_job_id"]
-    if (item.get("status") != "completed" or item.get("mailbox_id") != "kol.handoff"
-        or item.get("mailbox_message_id") != handoff or item.get("handoff_id") != handoff
-        or capsule["capture_job_id"] != capture_id
-        or not re.fullmatch(r"[a-f0-9]{64}", str(content or ""))
-        or not re.fullmatch(r"[a-f0-9]{64}", str(sha))
-        or type(size) is not int or size <= 0):
-        raise EnrichmentError("local_media_handoff_not_completed")
-
-    with media_acceptance_lease(subscription_dir, identity):
-        fields = {"capture_job_id": capture_id, "media_sha256": sha}
-        capture = service.capture_store.latest(capture_id) or {}
-        media = service._event("media_validated", **fields) or {}
-        cloud = service._event("cloud_handoff_published", **fields) or {}
-        path = Path(str(media.get("media_path") or ""))
-        if (capture.get("status") != "downloaded" or capture.get("user_resume_required")
-            or capture.get("media_path") != str(path)
-            or not path.is_absolute() or media.get("media_size_bytes") != size
-            or path.name != capsule["media_basename"]
-            or cloud.get("netdisk_job_id") != netdisk_id
-            or cloud.get("handoff_claim_idempotency_key") != handoff):
-            raise EnrichmentError("local_media_capture_binding_unverified")
+    with media_acceptance_lease(lease_root, identity):
+        capture, media = _bound_media(service, capture_id)
+        path = Path(media["media_path"])
+        ready = _ready_upload(service.netdisk.store.read(), media)
+        if ready is None:
+            return {"status": "retained", "reason": "local_media_cloud_receipt_unverified"}
         if not _path_exists(path):
-            deleted = service._event("local_handoff_media_deleted", **fields)
-            return {**bundle, "status": "already_deleted" if deleted else "local_file_absent"}
-
-        handoff_path = Path(str(cloud.get("handoff_path") or ""))
-        if (str(handoff_path) != item.get("handoff_path") or not handoff_path.is_absolute()
-            or not handoff_path.resolve(strict=True).is_relative_to(
-                (subscription_dir / "items" / identity / "handoffs").resolve())):
-            raise EnrichmentError("local_media_cloud_capsule_unverified")
-        body = handoff_path.read_bytes()
-        if (hashlib.sha256(body).hexdigest() != cloud.get("handoff_sha256")
-            or json.loads(body) != capsule):
-            raise EnrichmentError("local_media_cloud_capsule_unverified")
-
+            return {"status": "local_file_absent"}
         cleanup = service._event("capture_cleanup_completed", capture_job_id=capture_id,
                                  media_repair_revision=(capture.get("media_repair") or {}).get("revision"))
         if cleanup is None:
             raise EnrichmentError("local_media_capture_cleanup_unverified")
         validate_cleanup_evidence(cleanup)
 
-        message = read_mailbox(handoff, expected_content_sha256=content)
-        if (not isinstance(message, dict) or message.get("mailbox_id") != "kol.handoff"
-            or message.get("message_id") != handoff or message.get("status") not in {"pending", "acked"}
-            or message.get("content_sha256") != content or message.get("payload") != capsule):
-            raise EnrichmentError("local_media_mailbox_readback_unverified")
-
-        with lifecycle_lease(closing=True), service.netdisk.store.job_lock(netdisk_id):
-            netdisk_rows = [r for r in service.netdisk.store.read() if r.get("video_path") == str(path)
-                            or r.get("job_id") == netdisk_id]
-            latest = {r["job_id"]: r for r in netdisk_rows}
-            ready = latest.get(netdisk_id) or {}
-            browser = ready.get("browser_evidence") or {}
-            snapshot = capsule.get("netdisk_job_snapshot") or {}
-            if (ready.get("event") != "netdisk_video_ready" or ready.get("status") != "video_ready"
-                or ready.get("video_path") != str(path) or ready.get("video_size_bytes") != size
-                or ready.get("video_sha256") != sha or ready.get("video_basename") != path.name
-                or browser.get("target_name") != path.name or browser.get("visible_state") != "video_present"
-                or snapshot.get("status") != "video_ready" or snapshot.get("job_id") != netdisk_id
-                or snapshot.get("video_sha256") != sha or snapshot.get("video_size_bytes") != size
-                or snapshot.get("handoff_id") != handoff or snapshot.get("video_basename") != path.name
-                or snapshot.get("netdisk_path") != service.netdisk._netdisk_path(path.name)
-                or ready.get("source_mode") not in {"existing", "uploaded"}
-                or capsule.get("cloud_reference") != "baidu:" + service.netdisk._netdisk_path(path.name)
-                or any(row.get("status") != "video_ready" for row in latest.values())):
-                raise EnrichmentError("local_media_cloud_receipt_unverified")
-            acceptance = _inspect_identity(subscription_dir, identity)
-            if (not acceptance.get("passed") or acceptance.get("capture_job_id") != capture_id
-                or acceptance.get("media_path") != str(path)):
+        job_id = ready["job_id"]
+        with lifecycle_lease(closing=True), service.netdisk.store.job_lock(job_id):
+            if _ready_upload(service.netdisk.store.read(), media) != ready:
+                raise EnrichmentError("local_media_cloud_receipt_changed")
+            verified = service.validate_media(capture_id)
+            if any(verified.get(k) != media[k] for k in ("media_sha256", "media_size_bytes", "media_path")):
                 raise EnrichmentError("local_media_capture_acceptance_failed")
+            size, sha = media["media_size_bytes"], media["media_sha256"]
             evidence = {
                 "capture_job_id": capture_id, "media_sha256": sha, "media_path": str(path),
-                "media_size_bytes": size, "netdisk_job_id": netdisk_id, "handoff_id": handoff,
-                "mailbox_content_sha256": content, "mailbox_status": message["status"],
+                "media_size_bytes": size, "netdisk_job_id": job_id,
+                "netdisk_receipt_sha256": _cloud_receipt_digest(ready),
             }
 
             def claim():
-                service._append("local_handoff_media_deletion_claimed", **evidence,
-                                capture_acceptance=acceptance)
+                service._append("local_cloud_media_deletion_claimed", **evidence)
 
             _remove_exact_file(path, size, sha, claim, not_open=not_open)
-            service._append("local_handoff_media_deleted", **evidence, local_path_absent=True)
-            return {**bundle, "status": "deleted", "media_size_bytes": size}
+            service._append("local_cloud_media_deleted", **evidence, local_path_absent=True)
+            return {"status": "deleted", "capture_job_id": capture_id, "media_size_bytes": size}
 
 
-def audit_local_capture_files(subscription_dir, *, shared_ledger=None):
-    """Inspect only paths named by capture ledgers. No directory-wide deletion."""
+def audit_local_capture_files(subscription_dir, *, shared_ledger=None, netdisk_rows=()):
+    """Inspect only paths with an exact local capture receipt."""
     def rows(path):
         return [json.loads(line) for line in path.read_text().splitlines() if line] if path.is_file() else []
 
     manifest = subscription_dir / "manifest.json"
     items = json.loads(manifest.read_text())["items"] if manifest.is_file() else {}
     result = []
+
+    def add(directory, capture_id, *, identity=None, handoff=False, require_present=False):
+        media = next((row for row in reversed(rows(directory / "events.jsonl"))
+                      if row.get("event") == "media_validated" and row.get("capture_job_id") == capture_id), None)
+        if media is None:
+            return
+        path = Path(media["media_path"])
+        present = _path_exists(path)
+        if require_present and not present:
+            return
+        result.append({"identity": identity, "capture_job_id": capture_id, "event_dir": str(directory),
+                       "basename": path.name, "handoff": handoff, "present": present,
+                       "cloud_ready": present and _ready_upload(netdisk_rows, media) is not None})
+
     for identity, item in items.items():
-        capture_id = item.get("capture_job_id")
-        if not capture_id:
-            continue
-        path = subscription_dir / "items" / identity / "events.jsonl"
-        events = [r for r in rows(path) if r.get("capture_job_id") == capture_id]
-        media = next((r for r in reversed(events) if r.get("event") == "media_validated"), None)
-        if media:
-            media_path = Path(media["media_path"])
-            result.append({"identity": identity, "capture_job_id": capture_id,
-                           "basename": media_path.name, "handoff": item["status"] == "completed",
-                           "present": _path_exists(media_path)})
+        if item.get("capture_job_id"):
+            add(subscription_dir / "items" / identity, item["capture_job_id"],
+                identity=identity, handoff=item["status"] == "completed")
+
     if shared_ledger is not None:
         shared = {r["job_id"]: r for r in rows(shared_ledger)}
         known = {r["capture_job_id"] for r in result}
-        for capture_id, capture in shared.items():
-            if capture_id in known or not capture.get("media_path"):
-                continue
-            media_path = Path(capture["media_path"])
-            if _path_exists(media_path):
-                result.append({"capture_job_id": capture_id, "basename": media_path.name,
-                               "handoff": False, "present": True, "standalone": True})
+        pending = {capture_id for capture_id, row in shared.items() if capture_id not in known
+                   and row.get("media_path") and _path_exists(Path(row["media_path"]))}
+        for directory in sorted(shared_ledger.parent.glob("kol_xiaocao_live*")):
+            if directory.is_dir() and not directory.is_symlink():
+                for capture_id in pending:
+                    add(directory, capture_id, require_present=True)
+        counts = {key: sum(r["capture_job_id"] == key for r in result) for key in pending}
+        for row in result:
+            if counts.get(row["capture_job_id"], 1) != 1:
+                row["cloud_ready"] = False
     return result

@@ -838,8 +838,8 @@ class XiaocaoLiveService:
         return capsule
 
     def latest(self) -> dict[str, Any] | None:
-        rows = self.events()
-        return rows[-1] if rows else None
+        return next((row for row in reversed(self.events())
+                     if not str(row.get("event")).startswith("local_cloud_media_")), None)
 
     def _event(
         self,
@@ -2730,7 +2730,10 @@ class XiaocaoLiveService:
                 if capture.get("source_job_status"):
                     pending["source_job_status"] = capture["source_job_status"]
                 return pending
-        media = self.validate_media(capture_job_id)
+        from .xiaocao_handoff_cleanup import uploaded_media_after_local_cleanup
+
+        archived = uploaded_media_after_local_cleanup(self, capture_job_id)
+        media = archived[0] if archived else self.validate_media(capture_job_id)
         handoff = self._event(
             "cloud_handoff_published",
             capture_job_id=capture_job_id, media_sha256=media["media_sha256"],
@@ -2742,7 +2745,7 @@ class XiaocaoLiveService:
         )
         if cleanup is None:
             cleanup = self.cleanup_sniffer(capture_job_id=capture_job_id)
-        elif handoff is None:
+        elif handoff is None and archived is None:
             # The shared singleton might now serve another capture. Recheck
             # old evidence passively; do not stop that process on this ID's behalf.
             cleanup = self._verified_cleanup_replay(cleanup)
@@ -2754,7 +2757,7 @@ class XiaocaoLiveService:
                 )
         validate_cleanup_evidence(cleanup)
         if handoff is None:
-            netdisk = self.netdisk.prepare(media["media_path"])
+            netdisk = archived[1] if archived else self.netdisk.prepare(media["media_path"])
             if str(netdisk.get("status") or "") not in _TERMINAL_NETDISK:
                 netdisk = self.netdisk.advance_opencli(
                     netdisk["job_id"],
