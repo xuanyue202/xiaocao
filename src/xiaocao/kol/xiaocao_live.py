@@ -243,8 +243,30 @@ def _evidence_time(value: Any, *, field: str) -> datetime:
     return parsed
 
 
+def catalogue_handoff_source(handoff: dict[str, Any]) -> dict[str, Any] | None:
+    """Validate date-only catalogue evidence independently of publication time."""
+    if "source_catalogue" not in handoff:
+        return None
+    from .catalogue_source import validate_catalogue_item
+    identity = str(handoff.get("source_subscription_id") or "")
+    source = validate_catalogue_item(
+        {"identity": identity, "catalogue_source": handoff["source_catalogue"]}, identity,
+    )
+    if (source is None or "source_published_at" in handoff or "source_message_sha256" in handoff
+        or handoff.get("source_time_basis") != "catalogue_observed_at"
+        or handoff.get("source_event_date") != source["source_event_date"]
+        or handoff.get("source_event_date_precision") != "day"
+        or handoff.get("recorded_resource_id") != source["resource_id"]
+        or _evidence_time(source["observed_at"], field="source_observed_at")
+            > _evidence_time(handoff["published_at"], field="published_at")):
+        raise EnrichmentError("handoff catalogue provenance is invalid")
+    return source
+
+
 def source_publication_time(handoff: dict[str, Any]) -> str:
-    """New capsules separate source time from their own publication time."""
+    """Return actual source publication time for legacy decision consumers."""
+    if catalogue_handoff_source(handoff) is not None:
+        raise EnrichmentError("catalogue recording has no evidence of its publication time")
     source_time = handoff.get("source_published_at")
     if source_time is None:
         if handoff.get("source_event_date") is not None:
@@ -650,7 +672,8 @@ class XiaocaoLiveService:
             or _sha256_text(_canonical(unsigned)) != expected_handoff_sha256
         ):
             raise EnrichmentError("remote handoff capsule hash is invalid")
-        source_publication_time(capsule)
+        if catalogue_handoff_source(capsule) is None:
+            source_publication_time(capsule)
         handoff_id = str(capsule.get("handoff_id") or "")
         capture_job_id = str(capsule.get("capture_job_id") or "")
         media_sha256 = str(capsule.get("media_sha256") or "")
@@ -1321,6 +1344,13 @@ class XiaocaoLiveService:
             raise EnrichmentError("capture job does not exist")
         if current.get("user_resume_required") is True:
             return current
+        if current.get('recorded_parts') and not current.get('candidate'):
+            return current
+        if current.get('recorded_parts'):
+            from .recorded_parts import advance_recorded_parts
+            item = _read_json(self.output_dir.parent.parent/'manifest.json')['items'][
+                current['source_subscription_id']]
+            return advance_recorded_parts(self,item)
         if current.get("status") == "awaiting_capture":
             source_job_id = str(current.get("source_job_id") or "")
             if source_job_id:
@@ -1599,6 +1629,12 @@ class XiaocaoLiveService:
             raise EnrichmentError("interrupted capture is not downloading")
         if current.get("user_resume_required") is True and not user_resume_authorized:
             raise EnrichmentError("user-paused capture requires explicit resume authorization")
+        if current.get('recorded_parts'):
+            if stalled_media_repair:
+                raise EnrichmentError('recorded part stall requires paused-task reconciliation')
+            from .recorded_parts import resume_recorded_part
+            return resume_recorded_part(self,current,
+                                       user_resume_authorized=user_resume_authorized)
         task_id = str(current.get("download_task_id") or "")
         matches = [t for t in self.sniffer.tasks() if str(t.get("id") or "") == task_id]
         if not task_id or len(matches) != 1:
@@ -1780,6 +1816,19 @@ class XiaocaoLiveService:
         candidate_key = str(capture.get("candidate_key") or "")
         candidate_id = str((candidate or {}).get("id") or "")
         baseline = set(capture.get("baseline_candidate_keys") or [])
+        if capture.get('recorded_parts'):
+            from .recorded_parts import verify_assembly
+            item=dict(identity=capture.get('source_subscription_id'),
+                      capture_job_id=capture['job_id'],
+                      published_at=capture.get('source_published_at'),
+                      message_sha256=capture.get('source_message_sha256'))
+            verify_assembly(capture,item)
+            if (capture.get('status')!='downloaded'
+                or not XiaocaoLiveService._recorded_task_binding(capture,labels)):
+                raise EnrichmentError('recorded parts capture contract changed')
+            return {'live_id':live_id,'capture_id':candidate_id,
+                    'captured_at':str((candidate or {}).get('captured') or ''),
+                    'title':str((candidate or {}).get('title') or '')}
         native_fresh = False
         lineage = capture.get("native_media_lineage") or {}
         anchors = lineage.get("metadata_anchors") or []
@@ -1889,6 +1938,8 @@ class XiaocaoLiveService:
             "labels"
         ) or {}
         expected_duration = labels.get("hls_duration_sec")
+        if capture.get('recorded_parts'):
+            expected_duration = capture['recorded_parts']['assembly']['expected_duration_seconds']
         if not expected_duration and (capture.get("candidate") or {}).get("media_type") == "mp4":
             expected_duration = duration
         if not finite_duration_matches(duration, expected_duration):
@@ -2398,6 +2449,9 @@ class XiaocaoLiveService:
             if recorded_binding.get('manual_authorization_sha256'):
                 handoff.update(recorded_source_file_name=recorded_binding['manual_recorded_file_name'],
                                recorded_authorization_sha256=recorded_binding['manual_authorization_sha256'])
+        if capture.get("recorded_parts"):
+            from .recorded_parts import handoff_parts
+            handoff["recorded_parts"] = handoff_parts(capture)
         if capture.get("source_published_at"):
             dated_media = re.match(r"^(\d{8})\s", media_basename)
             if dated_media:
@@ -2409,6 +2463,18 @@ class XiaocaoLiveService:
             handoff["source_event_date_precision"] = "day"
             handoff["source_time_basis"] = "original_wechat_message"
             source_publication_time(handoff)
+        if capture.get("source_catalogue"):
+            source = capture["source_catalogue"]
+            if recorded_binding.get("catalogue_source") != source:
+                raise EnrichmentError("capture and recorded proof catalogue provenance differ")
+            if not media_basename.startswith(source["source_event_date"].replace("-", "") + " "):
+                raise EnrichmentError("video basename date differs from course catalogue")
+            handoff.update(
+                source_catalogue=source, source_subscription_id=capture["source_subscription_id"],
+                source_event_date=source["source_event_date"], source_event_date_precision="day",
+                source_time_basis="catalogue_observed_at",
+            )
+            catalogue_handoff_source(handoff)
         handoff["handoff_sha256"] = _sha256_text(_canonical(handoff))
         revision = (capture.get("media_repair") or {}).get("revision")
         path = self.output_dir / "handoffs" / (f"{capture_job_id}-{revision}.json" if revision else f"{capture_job_id}.json")
@@ -2446,6 +2512,14 @@ class XiaocaoLiveService:
                 session=opencli_session,
                 profile=opencli_profile,
             )
+        if catalogue_handoff_source(handoff) and state.get("status") in {"verified", "decided"}:
+            return {
+                "event": "catalogue_recording_archive_ready",
+                "status": "verified",
+                "capture_job_id": capture_job_id,
+                "source_event_date": handoff["source_event_date"],
+                "next": "publication_time_evidence_required",
+            }
         if state.get("status") == "transcript_captured":
             if audit_path is None:
                 return {

@@ -44,7 +44,9 @@ def _rows(path: Path) -> list[dict[str, Any]]:
 
 def _item_state(root: Path, item: dict[str, Any], acknowledgments: list[dict[str, Any]]) -> dict[str, Any]:
     identity = item["identity"]
-    if not re.fullmatch(r"kol-wechat-[0-9a-f]{24}", identity):
+    from .catalogue_source import validate_catalogue_item
+    source = validate_catalogue_item(item, identity)
+    if not source and not re.fullmatch(r"kol-wechat-[0-9a-f]{24}", identity):
         raise ValueError("subscription_identity_invalid")
     capture_id = str(item.get("capture_job_id") or "")
     events = _rows(root / "items" / identity / "events.jsonl")
@@ -79,9 +81,12 @@ def _item_state(root: Path, item: dict[str, Any], acknowledgments: list[dict[str
     progress_times = [capture.get("updated_at")]
     progress_times.extend(r.get("updated_at") for r in events if capture_id and r.get("capture_job_id") == capture_id)
     progress = [datetime.fromisoformat(t) for t in progress_times if t]
-    timestamps = [item.get("updated_at") or item["published_at"], *progress_times]
+    source_at = source["observed_at"] if source else item["published_at"]
+    timestamps = [item.get("updated_at") or source_at, *progress_times]
     last_evidence_at = max(datetime.fromisoformat(t) for t in timestamps if t).isoformat()
-    return {"identity": identity, "published_at": item["published_at"], "last_evidence_at": last_evidence_at,
+    time_evidence = ({"source_observed_at": source_at, "source_event_date": source["source_event_date"]}
+                     if source else {"published_at": source_at})
+    return {"identity": identity, **time_evidence, "last_evidence_at": last_evidence_at,
             "capture_progress_at": max(progress).isoformat() if progress else None,
             "capture_job_id": capture_id, "stage": item.get("status", "not_discovered"),
             "media_receipted": acquired, "handoff_recorded": handoff,
@@ -110,7 +115,13 @@ def inspect_video_gaps(root: Path, trade_days: list[str], now: datetime,
     items = manifest["items"]
     start = datetime.combine(date.fromisoformat(coverage_start or trade_days[0]), time(), CHINA)
     snapshots = [_item_state(root, i, acknowledgments or []) for i in items.values()]
-    states = {s["identity"]: s for s in snapshots if datetime.fromisoformat(s["published_at"]) >= start
+    def observation_time(item):
+        return item.get("source_observed_at") or item["published_at"]
+
+    def event_day(item):
+        return item.get("source_event_date") or item["published_at"][:10]
+
+    states = {s["identity"]: s for s in snapshots if datetime.fromisoformat(observation_time(s)) >= start
               or (s["capture_progress_at"] and datetime.fromisoformat(s["capture_progress_at"]) >= start)}
     for original in observed:
         if datetime.fromisoformat(original["published_at"]) < start:
@@ -127,20 +138,21 @@ def inspect_video_gaps(root: Path, trade_days: list[str], now: datetime,
                 "handoff_recorded": False, "user_excluded": False}
     for state in states.values():
         item=items.get(state['identity']) or {}
-        state['navigation_inventory']=bool(recorded and state['identity'] in inventory
-            and item.get('recorded_inventory_eligible',not bool(item)) is True
+        state['navigation_inventory']=bool(recorded and (state['identity'] in inventory or item.get('recorded_inventory_reason') == 'catalogue_owns_resource')
+            and (item.get('recorded_inventory_eligible', not bool(item)) is True
+                 or item.get('recorded_inventory_reason') == 'catalogue_owns_resource')
             and not state.get('capture_bound') and not state['media_receipted'])
     eligible = [s for s in states.values() if not s["user_excluded"]]
-    source_counts = {day: sum(s["media_receipted"] and s["published_at"][:10] == day for s in eligible)
+    source_counts = {day: sum(s["media_receipted"] and event_day(s) == day for s in eligible)
               for day in trade_days}
     counts = {day: sum(bool(s["media_received_at"]) and datetime.fromisoformat(s["media_received_at"]).astimezone(CHINA).date().isoformat() == day for s in eligible)
               for day in trade_days}
     received_today = sum(bool(s["media_received_at"]) and datetime.fromisoformat(s["media_received_at"]).astimezone(CHINA).date() == now.astimezone(CHINA).date() for s in eligible)
     gaps = [s for s in eligible if not s["handoff_recorded"] and not s['navigation_inventory']
-            and datetime.fromisoformat(s["published_at"]) <= now - timedelta(hours=grace_hours)]
-    gaps.sort(key=lambda s: (s["published_at"], s["identity"]))
-    excluded_days = [day for day in trade_days if any(s["published_at"][:10] == day for s in states.values())
-                     and all(s["user_excluded"] for s in states.values() if s["published_at"][:10] == day)]
+            and datetime.fromisoformat(observation_time(s)) <= now - timedelta(hours=grace_hours)]
+    gaps.sort(key=lambda s: (observation_time(s), s["identity"]))
+    excluded_days = [day for day in trade_days if any(event_day(s) == day for s in states.values())
+                     and all(s["user_excluded"] for s in states.values() if event_day(s) == day)]
     zero_streak = all(counts[day] == 0 and day not in excluded_days for day in trade_days) and received_today == 0
     return {"status": "action_required" if zero_streak or gaps else "healthy",
             "observed_at": now.isoformat(), "completed_trade_days": trade_days,
@@ -148,7 +160,7 @@ def inspect_video_gaps(root: Path, trade_days: list[str], now: datetime,
             "source_day_media_coverage": source_counts, "media_receipts_today": received_today,
             "explicitly_excluded_days": excluded_days,
             "gaps": gaps, "history_checked": True, "coverage_start": start.date().isoformat(),
-            "items": sorted(states.values(), key=lambda s: (s["published_at"], s["identity"])),
+            "items": sorted(states.values(), key=lambda s: (observation_time(s), s["identity"])),
             "acceptance_note": "Recorded local receipts only; authoritative cloud/mailbox acceptance remains separate."}
 
 

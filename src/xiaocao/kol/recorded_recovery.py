@@ -9,8 +9,9 @@ from urllib.parse import urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
 from .capture import canonical_xiaoetong_source
+from .catalogue_source import validate_catalogue_item
 from .enrichment_types import EnrichmentError
-from .replay_catalog import ReplayCatalogConfig, select_original_recordings, verify_original, verified_preopen_anchor
+from .replay_catalog import ReplayCatalogConfig, match_original, match_recordings, select_original_recordings, verify_original, verified_preopen_anchor
 from .human_playback import _course_title_key
 
 
@@ -25,7 +26,7 @@ def resource_hash(url):
     return hashlib.sha256(urlunsplit((p.scheme,p.netloc,p.path,'','')).encode()).hexdigest()
 
 
-def _evidence(root, since, path):
+def _evidence(root, since, path, *, select=None, first=False):
     result = None
     for line in (root/'events.jsonl').open():
         e = json.loads(line)
@@ -41,7 +42,11 @@ def _evidence(root, since, path):
         value = json.loads(body)
         if value.get('code') != 0 or not isinstance(value.get('data'),dict):
             raise EnrichmentError('recorded response rejected')
+        if select is not None and not select(value['data']):
+            continue
         result = (value['data'],{'path':str(p),'sha256':hashlib.sha256(body).hexdigest()})
+        if first:
+            break
     if result is None:
         raise EnrichmentError('recorded response evidence missing')
     return result
@@ -62,12 +67,14 @@ def collect_recorded_proof(subscription_dir, identity, capture_id, candidate_id,
                            player_duration, player_left, driver, observation_path):
     root = Path(subscription_dir).resolve()
     item = json.loads((root/'manifest.json').read_text())['items'][identity]
-    from .xiaocao_wechat import WechatCliHistoryReader, parse_xiaocao_live_messages, read_original_history
-    originals=parse_xiaocao_live_messages(read_original_history(WechatCliHistoryReader(),item['published_at']))
-    verify_original(item,identity,originals)
     config = ReplayCatalogConfig.from_dict(json.loads((root.parent/'native_share_bridge.json').read_text())['replay_catalog'])
-    from .replay_catalog import verify_catalogue_binding
-    verify_catalogue_binding(config,item,originals)
+    source = validate_catalogue_item(item, identity, config=config)
+    if source is None:
+        from .xiaocao_wechat import WechatCliHistoryReader, parse_xiaocao_live_messages, read_original_history
+        from .replay_catalog import verify_catalogue_binding
+        originals = parse_xiaocao_live_messages(read_original_history(WechatCliHistoryReader(), item['published_at']))
+        verify_original(item, identity, originals)
+        verify_catalogue_binding(config, item, originals)
     if item['capture_job_id'] != capture_id:
         raise EnrichmentError('recorded original capture changed')
     observation_path=Path(observation_path).resolve()
@@ -80,9 +87,18 @@ def collect_recorded_proof(subscription_dir, identity, capture_id, candidate_id,
     since = datetime.fromisoformat(claim['observed_after'])
     service = driver._service(identity)
     debug = (service.sniffer_binary.parent/'elive_live_debug').resolve()
-    catalog, catalog_file = _evidence(debug,since,'/xe.course.business_go.avoidlogin.e_course.resource_catalog_list.get/1.0.0')
-    detail, detail_file = _evidence(debug,since,'/xe.course.business_go.video.detail_info.get/2.0.0')
-    play, play_file = _evidence(debug,since,'/xe.material-center.play/getPlayUrl')
+    catalog, catalog_file = _evidence(debug,since,'/xe.course.business_go.avoidlogin.e_course.resource_catalog_list.get/1.0.0',
+        first=bool(claim.get('recording_parts')))
+    detail, detail_file = _evidence(debug,since,'/xe.course.business_go.video.detail_info.get/2.0.0',
+        select=lambda value: (value.get('video_info') or {}).get('resource_id') == claim['resource_id'])
+    detail_info = detail.get('video_info') or {}
+    sign = detail_info.get('play_sign')
+    try:
+        play, play_file = _evidence(debug,since,'/xe.material-center.play/getPlayUrl',
+            select=lambda value: isinstance(sign,str) and isinstance(value.get(sign),dict)
+            and value[sign].get('material_id') == detail_info.get('material_id'))
+    except EnrichmentError as exc:
+        raise EnrichmentError('recorded detail/play response mapping missing') from exc
     if catalog.get('subscribe') != 1 or catalog.get('available') != 1:
         raise EnrichmentError('normal course entitlement not verified')
     info = detail.get('video_info') or {}
@@ -93,15 +109,30 @@ def collect_recorded_proof(subscription_dir, identity, capture_id, candidate_id,
         raise EnrichmentError('recorded detail/play response mapping missing')
     rows = [dict(title=r.get('chapter_title'),resource_id=r.get('chapter_id'),
             duration_seconds=r.get('video_length'),course_id=r.get('course_id')) for r in catalog.get('list',[])]
-    preopen_start = verified_preopen_anchor(item, originals)
-    recordings = select_original_recordings(rows,item,preopen_start_at=preopen_start)
-    selected = recordings[0] if len(recordings) == 1 else None
+    preopen_start = '' if source else verified_preopen_anchor(item, originals)
+    if source:
+        expected = {key: source[key] for key in ('title', 'resource_id', 'duration_seconds', 'course_id')}
+        recordings = [row for row in rows if row == expected]
+        if len(recordings) != 1 or sum(row['resource_id'] == source['resource_id'] for row in rows) != 1:
+            raise EnrichmentError('entitled catalogue resource differs from discovery')
+    else:
+        recordings = select_original_recordings(rows,item,preopen_start_at=preopen_start)
+    selected = next((row for row in recordings if row['resource_id'] == claim['resource_id']), None)
     manual = item.get('manual_recorded_catalogue_authorization')
     is_preopen = bool(selected and preopen_start and '盘前大师班直播YJ' in _course_title_key(selected['title']))
+    expected_parts = claim.get('recording_parts')
+    if expected_parts:
+        expected_parts = [
+            {key: row.get(key) for key in ('title','resource_id','duration_seconds','course_id')}
+            for row in expected_parts
+        ]
+    if len(recordings) > 1 and recordings != expected_parts:
+        raise EnrichmentError('recorded part set changed after observation')
     if (not selected or selected['resource_id'] != claim['resource_id']
         or selected['course_id'] != config.course_id or info.get('app_id') != config.app_id
         or info.get('resource_id') != selected['resource_id']
         or info.get('video_length') != selected['duration_seconds']
+        or (source and _course_title_key(str(info.get('file_name') or '')) != _course_title_key(source.get('detail_file_name') or source['title']))
         or (manual and _course_title_key(str(info.get('file_name') or '')) != _course_title_key(manual['file_name']))
         or (is_preopen and _course_title_key(str(info.get('file_name') or '')) != _course_title_key(selected['title']))
         or not math.isfinite(player_duration) or abs(player_duration-selected['duration_seconds']) > 1
@@ -114,7 +145,9 @@ def collect_recorded_proof(subscription_dir, identity, capture_id, candidate_id,
     captured=datetime.fromisoformat(c['captured']).replace(tzinfo=ZoneInfo('Asia/Shanghai'))
     # Candidate IDs retain their first-seen time across singleton restarts.
     # Freshness comes from a new exact merchant/play/HLS response, not that clock.
-    if (not datetime.fromisoformat(item['published_at']) < captured < since+timedelta(hours=1)
+    earliest = (datetime.fromisoformat(source['source_event_date']).replace(tzinfo=ZoneInfo('Asia/Shanghai'))
+                if source else datetime.fromisoformat(item['published_at']))
+    if (not earliest <= captured < since+timedelta(hours=1) or (not source and captured == earliest)
         or c.get('media_type') != 'm3u8'
         or c.get('source_url') != config.origin+'/xe.material-center.play/getPlayUrl'
         or u.scheme != 'https' or u.netloc not in RECORDED_MEDIA_HOSTS
@@ -140,8 +173,10 @@ def collect_recorded_proof(subscription_dir, identity, capture_id, candidate_id,
             finite={'path':str(p),'sha256':hashlib.sha256(body).hexdigest(),
                     'duration_seconds':sum(durations),'segments':len(durations),'ended':True}
     if finite is None:raise EnrichmentError('recorded finite media evidence unavailable')
-    proof = dict(identity=identity,capture_job_id=capture_id,source_message_sha256=item['message_sha256'],
-        published_at=item['published_at'],recording=selected,app_id=config.app_id,
+    provenance = ({'catalogue_source': source} if source else
+                  {'source_message_sha256': item['message_sha256'], 'published_at': item['published_at']})
+    proof = dict(identity=identity,capture_job_id=capture_id,**provenance,
+        recording=selected,app_id=config.app_id,
         candidate_id=candidate_id,media_file_id=file_ids[0],media_resource_sha256=sha,
         material_id=info['material_id'],play_sign_sha256=hashlib.sha256(play_sign.encode()).hexdigest(),
         observed_after=since.isoformat(),player_duration_seconds=player_duration,player_left=True,
@@ -155,23 +190,45 @@ def collect_recorded_proof(subscription_dir, identity, capture_id, candidate_id,
         proof['manual_recorded_file_name'] = manual['file_name']
         proof['manual_authorization_sha256'] = hashlib.sha256(json.dumps(
             manual,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+    if len(recordings) > 1:
+        proof['recording_parts'] = recordings
     return proof
 
 
 def validate_recorded_proof(proof, item, capture_id):
-    recording=proof.get('recording') or {}; published=datetime.fromisoformat(item['published_at'])
+    recording = proof.get('recording') or {}
+    source = validate_catalogue_item(item, item['identity'])
+    if source:
+        fields = ('title', 'resource_id', 'duration_seconds', 'course_id')
+        source_matches = (proof.get('catalogue_source') == source
+                          and not {'source_message_sha256', 'published_at', 'recorded_preopen_start_at', 'recording_parts'} & proof.keys()
+                          and recording == {key: source[key] for key in fields}
+                          and proof.get('app_id') == source['app_id'])
+    else:
+        published = datetime.fromisoformat(item['published_at'])
+        source_matches = (published.tzinfo is not None and 'catalogue_source' not in proof
+                          and proof.get('source_message_sha256') == item['message_sha256']
+                          and proof.get('published_at') == item['published_at'])
     anchor = str(proof.get('recorded_preopen_start_at') or '')
-    if anchor:
+    if anchor and not source:
         from .xiaocao_wechat import WechatCliHistoryReader, parse_xiaocao_live_messages, read_original_history
         originals = parse_xiaocao_live_messages(read_original_history(WechatCliHistoryReader(),item['published_at']))
         if verified_preopen_anchor(item, originals) != anchor:
             raise EnrichmentError('recorded source session evidence changed')
-    selected = select_original_recordings([recording],item,preopen_start_at=anchor)
+    parts = proof.get('recording_parts')
+    if parts is not None:
+        if (source or not isinstance(parts, list) or len(parts) < 2
+            or match_recordings(parts, item['published_at'], preopen_start_at=anchor) != parts
+            or len({row['resource_id'] for row in parts}) != len(parts)
+            or recording not in parts):
+            raise EnrichmentError('recorded part proof differs from original')
+    selected_rows = (select_original_recordings([recording], item, preopen_start_at=anchor)
+                     if not parts and not source else [])
+    selected = recording if parts or source else (selected_rows[0] if len(selected_rows) == 1 else None)
     if (proof.get('identity')!=item['identity'] or proof.get('capture_job_id')!=capture_id
-        or proof.get('source_message_sha256')!=item['message_sha256']
-        or proof.get('published_at')!=item['published_at'] or proof.get('entitled_course') is not True
+        or not source_matches or proof.get('entitled_course') is not True
         or proof.get('player_left') is not True or proof.get('method')!='authorized_recorded_course_web'
-        or selected != [recording]
+        or selected!=recording
         or (item.get('manual_recorded_catalogue_authorization') and
             proof.get('manual_recorded_file_name') != item['manual_recorded_catalogue_authorization']['file_name'])
         or (item.get('manual_recorded_catalogue_authorization') and
@@ -184,7 +241,6 @@ def validate_recorded_proof(proof, item, capture_id):
         or (proof.get('finite_playlist') or {}).get('ended') is not True
         or abs(proof['finite_playlist']['duration_seconds']-recording['duration_seconds'])>1):
         raise EnrichmentError('recorded proof differs from original')
-    if published.tzinfo is None:raise EnrichmentError('recorded original timestamp naive')
 
 
 def bind_recorded_recovery(subscription_dir,identity,capture_id,proof_path,*,driver):
@@ -195,7 +251,9 @@ def bind_recorded_recovery(subscription_dir,identity,capture_id,proof_path,*,dri
     history=WechatCliHistoryReader();sub=XiaocaoWechatLiveSubscription(root,history_reader=history,
         browser_exchange=lambda _:None,capture_driver=driver)
     manifest=sub._load();item=manifest['items'][identity]
-    verify_original(item,identity,parse_xiaocao_live_messages(read_original_history(history,item['published_at'])))
+    catalogue = validate_catalogue_item(item, identity)
+    if catalogue is None:
+        verify_original(item,identity,parse_xiaocao_live_messages(read_original_history(history,item['published_at'])))
     validate_recorded_proof(proof,item,capture_id)
     binding={**proof,'proof_path':str(path),'proof_sha256':hashlib.sha256(body).hexdigest()}
     service=driver._service(identity);current=service.capture_store.latest(capture_id)
@@ -214,6 +272,31 @@ def bind_recorded_recovery(subscription_dir,identity,capture_id,proof_path,*,dri
         if current.get('status')!='captured':
             return dict(status='recorded_source_already_bound',identity=identity,capture_job_id=capture_id)
     if not current.get('candidate'):
+        if catalogue:
+            from .catalogue_source import latest_shared_captures, shared_capture_matches
+            other_items = root / 'items'
+            ledgers = [root.parent.parent / 'kol_capture_jobs.jsonl']
+            ledgers.extend(other_items.glob('kol-*/capture_jobs.jsonl'))
+            for other_item in manifest['items'].values():
+                other_job = other_item.get('capture_job_id')
+                if not other_job or other_job == capture_id:
+                    continue
+                ledger = other_items / other_item['identity'] / 'capture_jobs.jsonl'
+                if not any(row['job_id'] == other_job for row in latest_shared_captures(ledger)):
+                    raise EnrichmentError('existing capture claim ledger is unavailable')
+            for ledger in ledgers:
+                for other in latest_shared_captures(ledger, require_existing=True):
+                    if other['job_id'] != capture_id and shared_capture_matches(
+                        other, catalogue, file_id=proof['media_file_id'], media_hash=proof['media_resource_sha256'],
+                    ):
+                        raise EnrichmentError('catalogue media conflicts with an existing capture claim')
+            for task in service.sniffer.complete_tasks_for_reconciliation():
+                metadata = task.get('meta') or {}
+                labels = metadata.get('labels') or (metadata.get('req') or {}).get('labels') or {}
+                if (labels.get('recorded_resource_id') == catalogue['resource_id']
+                    or labels.get('recorded_media_file_id') == proof['media_file_id']
+                    or labels.get('capture_id') == proof['candidate_id']):
+                    raise EnrichmentError('catalogue media conflicts with an existing downloader task')
         reconstructed=collect_recorded_proof(root,identity,capture_id,proof['candidate_id'],
             player_duration=proof['player_duration_seconds'],player_left=proof['player_left'],driver=driver,
             observation_path=proof['observation_receipt_path'])
@@ -235,7 +318,9 @@ def bind_recorded_recovery(subscription_dir,identity,capture_id,proof_path,*,dri
             raise EnrichmentError('recorded exact candidate changed')
         current=service.capture_store.transition(current,'recorded_course_source_bound',
             expected_source=source,expected_media_file_id=proof['media_file_id'],recorded_replay_binding=binding)
-        title=proof['recording']['title'];day=datetime.fromisoformat(item['published_at']).strftime('%Y%m%d')
+        title = proof['recording']['title']
+        day = (catalogue['source_event_date'].replace('-', '') if catalogue else
+               datetime.fromisoformat(item['published_at']).strftime('%Y%m%d'))
         candidate={**candidate,'live_id':str(candidate.get('live_id') or ''),'title':title,'filename':f'{day} {title}.mp4'}
         current=service.capture_store.bind_source_candidate(current,[candidate],candidate_id=proof['candidate_id'])
         if current is None:raise EnrichmentError('recorded candidate binding failed')
@@ -260,8 +345,10 @@ def restart_recorded_backend(subscription_dir,identity,capture_id,proof_path,rep
     current=service.capture_store.latest(capture_id)
     if current.get('recorded_replay_binding'):
         _require_unexecuted_recorded_claim(current,proof_path,service)
-        from .xiaocao_wechat import WechatCliHistoryReader, parse_xiaocao_live_messages, read_original_history
-        verify_original(item,identity,parse_xiaocao_live_messages(read_original_history(WechatCliHistoryReader(),item['published_at'])))
+        if validate_catalogue_item(item, identity) is None:
+            from .xiaocao_wechat import WechatCliHistoryReader, parse_xiaocao_live_messages, read_original_history
+            verify_original(item, identity, parse_xiaocao_live_messages(
+                read_original_history(WechatCliHistoryReader(), item['published_at'])))
     else:
         driver.require_idle_human_entry(identity,capture_id)
         reconstructed=collect_recorded_proof(root,identity,capture_id,proof['candidate_id'],
@@ -306,7 +393,7 @@ def refresh_recorded_ticket(subscription_dir,identity,capture_id,proof_path,*,dr
     service=driver._service(identity);current=service.capture_store.latest(capture_id)
     binding=current.get('recorded_replay_binding') or {}
     _require_unexecuted_recorded_claim(current,Path(binding['proof_path']),service)
-    keys=('identity','capture_job_id','source_message_sha256','published_at','recording','app_id','media_file_id','media_resource_sha256','material_id')
+    keys=('identity','capture_job_id','source_message_sha256','published_at','catalogue_source','recording','app_id','media_file_id','media_resource_sha256','material_id')
     if any(proof.get(k)!=binding.get(k) for k in keys):
         raise EnrichmentError('recorded ticket changed source or media')
     reconstructed=collect_recorded_proof(root,identity,capture_id,proof['candidate_id'],

@@ -165,8 +165,7 @@ class ReplayCatalogReader:
                 raise ReplayCatalogError("catalog_scan_incomplete")
         raise ReplayCatalogError("catalog_scan_incomplete")
 
-    def inspect_access(self, resource: dict) -> dict:
-        # Metadata only. Do not decode or return video_urls, play_sign or cookies.
+    def _video_detail(self, resource: dict) -> tuple[dict, dict]:
         data = self._post("/xe.course.business_go.video.detail_info.get/2.0.0",
             {"app_id": self.config.app_id, "resource_id": resource["resource_id"],
              "product_id": self.config.course_id})
@@ -174,6 +173,19 @@ class ReplayCatalogReader:
         if (not isinstance(info, dict) or info.get("resource_id") != resource["resource_id"]
             or info.get("video_length") != resource["duration_seconds"]):
             raise ReplayCatalogError("recorded_detail_binding_invalid")
+        return data, info
+
+    def recording_file_name(self, resource: dict) -> str:
+        """Return only this course/resource's merchant filename metadata."""
+        _, info = self._video_detail(resource)
+        name = info.get("file_name")
+        if info.get("app_id") != self.config.app_id or not isinstance(name, str) or not name.strip():
+            raise ReplayCatalogError("recorded_detail_binding_invalid")
+        return name
+
+    def inspect_access(self, resource: dict) -> dict:
+        # Metadata only. Do not decode or return video_urls, play_sign or cookies.
+        data, info = self._video_detail(resource)
         keys = ("is_available", "is_free", "is_subscribe", "is_try", "is_unlock")
         flags = {k: data.get(k) for k in keys}
         if any(type(v) is not int or v not in {0, 1} for v in flags.values()):
@@ -184,7 +196,7 @@ class ReplayCatalogReader:
             "download_attempted": False}
 
 
-def match_original(rows: list[dict], published_at: str, *, preopen_start_at: str = "") -> dict | None:
+def match_recordings(rows: list[dict], published_at: str, *, preopen_start_at: str = "") -> list[dict]:
     published = datetime.fromisoformat(published_at)
     if published.tzinfo is None:
         raise ReplayCatalogError("original_timestamp_naive")
@@ -197,11 +209,27 @@ def match_original(rows: list[dict], published_at: str, *, preopen_start_at: str
     rows = [r for r in rows if r.get("resource_type") != 4]
     titles = {f"大师班{session}直播{date}", f"大师班{session}直播{date}YJ",
               f"{date}大师班{session}直播", f"{date}{session}大师班直播"}
-    segments = [r for r in rows if any(re.fullmatch(
-        re.escape(title) + r"片段[1-9][0-9]*", _course_title_key(r['title'])
-    ) for title in titles)]
+    segments = []
+    for row in rows:
+        for title in titles:
+            match = re.fullmatch(re.escape(title) + r"片段([1-9][0-9]*)",
+                                 _course_title_key(row['title']))
+            if match:
+                segments.append((int(match[1]), title, row))
     if segments:
-        raise ReplayCatalogError("recorded_course_multipart_requires_assembly")
+        ordered = sorted(segments, key=lambda value: value[0])
+        if (len({value[1] for value in ordered}) != 1
+            or [value[0] for value in ordered] != list(range(1, len(ordered)+1))
+            or len(ordered) < 2 or len(ordered) > 8
+            or len({value[2]['resource_id'] for value in ordered}) != len(ordered)
+            or any(_course_title_key(row['title']) in titles for row in rows)):
+            raise ReplayCatalogError("recorded_session_ambiguous")
+        if any(row not in [value[2] for value in ordered]
+               and re.fullmatch(re.escape(date) + r".{1,8}大师班直播.*", _course_title_key(row['title']))
+               and not any(other in _course_title_key(row['title']) for other in ({"早盘", "复盘"} - {session}))
+               for row in rows):
+            raise ReplayCatalogError("recorded_session_title_unverified")
+        return [value[2] for value in ordered]
     matches = [r for r in rows if _course_title_key(r['title']) in titles]
     preopen_matches = []
     if preopen_start_at and published.hour >= 12:
@@ -235,8 +263,7 @@ def match_original(rows: list[dict], published_at: str, *, preopen_start_at: str
            and re.search(dated, _course_title_key(r['title']))
            and session in _course_title_key(r['title']) for r in rows):
         raise ReplayCatalogError("recorded_session_title_unverified")
-    # A same-date unfamiliar title remains ambiguous even if another row
-    # matches; selecting the familiar row would silently discard a candidate.
+    # An unfamiliar same-session title cannot be silently discarded.
     if any(r not in preopen_matches and _course_title_key(r['title']) not in titles and re.fullmatch(
                    re.escape(date) + r".{1,8}大师班直播.*",
                    _course_title_key(r['title']))
@@ -245,6 +272,13 @@ def match_original(rows: list[dict], published_at: str, *, preopen_start_at: str
                                 ({"复盘"} if session == "早盘" else {"早盘", "盘前"})))
                for r in rows):
         raise ReplayCatalogError("recorded_session_title_unverified")
+    return matches
+
+
+def match_original(rows: list[dict], published_at: str, *, preopen_start_at: str = "") -> dict | None:
+    matches = match_recordings(rows, published_at, preopen_start_at=preopen_start_at)
+    if len(matches) > 1:
+        raise ReplayCatalogError("recorded_course_multipart_requires_assembly")
     return matches[0] if matches else None
 
 
@@ -326,8 +360,7 @@ def _manual_recording_authorization(item: dict, config: ReplayCatalogConfig | No
 def select_original_recordings(rows: list[dict], item: dict, *, preopen_start_at: str = '') -> list[dict]:
     auth = _manual_recording_authorization(item)
     if auth is None:
-        selected = match_original(rows, item['published_at'], preopen_start_at=preopen_start_at)
-        return [selected] if selected else []
+        return match_recordings(rows, item['published_at'], preopen_start_at=preopen_start_at)
     keys = ('resource_id', 'title', 'duration_seconds', 'course_id')
     matches = [row for row in rows if all(row.get(k) == auth.get(k) for k in keys)]
     if len(matches) != 1 or sum(row.get('resource_id') == auth['resource_id'] for row in rows) != 1:
@@ -359,6 +392,7 @@ def verify_catalogue_binding(config: ReplayCatalogConfig, item: dict,
 
 def inspect_original(config: ReplayCatalogConfig, item: dict, *, inspect_access=False,
                      originals: list[dict] | None = None,
+                     allow_multipart: bool = False,
                      session=None, now: datetime | None = None) -> dict:
     verify_catalogue_binding(config, item, originals)
     published = datetime.fromisoformat(item['published_at'])
@@ -372,8 +406,10 @@ def inspect_original(config: ReplayCatalogConfig, item: dict, *, inspect_access=
     try:
         rows = reader.read()
         recordings = select_original_recordings(rows, item,
-                                  preopen_start_at=verified_preopen_anchor(item, originals))
-        selected = recordings[0] if recordings else None
+            preopen_start_at=verified_preopen_anchor(item, originals))
+        if len(recordings) > 1 and not allow_multipart:
+            raise ReplayCatalogError("recorded_course_multipart_requires_assembly")
+        selected = recordings[0] if len(recordings) == 1 else None
         result = {"status": "recorded_replay_candidate_found" if selected else "recorded_replay_not_listed",
             "identity": item['identity'], "capture_job_id": item.get('capture_job_id'),
             "source_message_sha256": item['message_sha256'], "published_at": item['published_at'],
@@ -381,6 +417,8 @@ def inspect_original(config: ReplayCatalogConfig, item: dict, *, inspect_access=
             "catalog_metadata_sha256": hashlib.sha256(json.dumps(rows, ensure_ascii=False,
                 sort_keys=True, separators=(',', ':')).encode()).hexdigest(),
             "recording": selected, "session_verified": False, "download_attempted": False}
+        if len(recordings) > 1:
+            result.update(status="recorded_replay_parts_found", recordings=recordings)
         if selected and inspect_access:
             result['access'] = reader.inspect_access(selected)
         return result

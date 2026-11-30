@@ -520,7 +520,7 @@ def parse_xiaocao_live_messages(payload: dict[str, Any]) -> list[dict[str, Any]]
             }
     return sorted(
         items.values(),
-        key=lambda item: (item["published_at"], item["identity"]),
+        key=lambda item: (_acquisition_time(item), item["identity"]),
     )
 
 
@@ -801,9 +801,10 @@ class XiaocaoLiveCaptureDriver:
         *,
         opencli_session: str,
         opencli_profile: str | None,
+        media_only: bool = False,
     ) -> dict[str, Any]:
         service = self._service(identity)
-        published = self.published_handoff(identity, capture_job_id)
+        published = None if media_only else self.published_handoff(identity, capture_job_id)
         if published is not None:
             return {**published, "idempotent_replay": True}
         capture = service.capture_store.latest(capture_job_id)
@@ -812,12 +813,19 @@ class XiaocaoLiveCaptureDriver:
             original = json.loads(manifest_path.read_text(encoding="utf-8"))["items"].get(identity)
             if not isinstance(original, dict) or original.get("capture_job_id") != capture_job_id:
                 raise EnrichmentError("original publication is not bound to this capture")
-            timestamp = datetime.fromisoformat(str(original["published_at"]))
-            if timestamp.tzinfo is None or not _SHA256.fullmatch(str(original.get("message_sha256") or "")):
-                raise EnrichmentError("original publication timestamp/hash is invalid")
-            fields = {"source_published_at": original["published_at"],
-                "source_event_date": timestamp.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat(),
-                "source_subscription_id": identity, "source_message_sha256": original["message_sha256"]}
+            from .catalogue_source import validate_catalogue_item
+            catalogue = validate_catalogue_item(original, identity)
+            if catalogue:
+                if (capture.get('recorded_replay_binding') or {}).get('catalogue_source') != catalogue:
+                    raise EnrichmentError("catalogue provenance is not bound to this capture")
+                fields = {"source_catalogue": catalogue, "source_subscription_id": identity}
+            else:
+                timestamp = datetime.fromisoformat(str(original["published_at"]))
+                if timestamp.tzinfo is None or not _SHA256.fullmatch(str(original.get("message_sha256") or "")):
+                    raise EnrichmentError("original publication timestamp/hash is invalid")
+                fields = {"source_published_at": original["published_at"],
+                    "source_event_date": timestamp.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat(),
+                    "source_subscription_id": identity, "source_message_sha256": original["message_sha256"]}
             if any(capture.get(key) is not None and capture[key] != value for key, value in fields.items()):
                 raise EnrichmentError("original publication evidence changed")
             if any(capture.get(key) != value for key, value in fields.items()):
@@ -825,6 +833,21 @@ class XiaocaoLiveCaptureDriver:
         if capture is None or capture.get("status") != "downloaded":
             service.start()
         try:
+            if media_only:
+                capture = service.advance_capture(capture_job_id)
+                if capture['status'] != 'downloaded':
+                    return {
+                        'status': capture['status'],
+                        'user_resume_required': capture.get('user_resume_required', False),
+                    }
+                media = service.validate_media(capture_job_id)
+                cleanup = service.cleanup_sniffer(capture_job_id=capture_job_id)
+                return {
+                    'status': 'media_validated', 'capture_job_id': capture_job_id,
+                    'media_sha256': media['media_sha256'], 'media_size_bytes': media['media_size_bytes'],
+                    'media_duration_seconds': media['media_duration_seconds'],
+                    'cleanup_status': cleanup['status'],
+                }
             return service.advance(
                 capture_job_id,
                 opencli_session=opencli_session,
@@ -1173,10 +1196,22 @@ class XiaocaoLiveCaptureDriver:
 
     def validate_handoff_media(self, identity: str, capture_job_id: str, capsule: dict[str, Any]) -> None:
         """Revalidate local bytes before the first external mailbox effect."""
-        media = self._service(identity).validate_media(capture_job_id)
+        service = self._service(identity)
+        media = service.validate_media(capture_job_id)
         for field in ("capture_job_id", "media_sha256", "media_size_bytes", "media_duration_seconds"):
             if media.get(field) != capsule.get(field):
                 raise EnrichmentError("Xiaocao handoff media no longer matches its capsule")
+        capture = service.capture_store.latest(capture_job_id) or {}
+        if capture.get("recorded_parts"):
+            from .recorded_parts import handoff_parts
+            if capsule.get("recorded_parts") != handoff_parts(capture):
+                raise EnrichmentError("Xiaocao handoff part receipts changed")
+
+def _acquisition_time(item: dict[str, Any]) -> str:
+    if "catalogue_source" in item:
+        return str(item["catalogue_source"]["observed_at"])
+    return str(item["published_at"])
+
 
 class XiaocaoWechatLiveSubscription:
     """Exactly-once WeChat discovery and capture state machine.
@@ -1338,8 +1373,9 @@ class XiaocaoWechatLiveSubscription:
         manifest = self._load()
         previous = set(manifest["items"])
         self._poll(manifest)
+        from .recorded_flow import recorded_mode, scan_catalogue
+        catalogue = scan_catalogue(self, manifest, check_session=False)
         expired = self.expire_stale_waits(manifest)
-        from .recorded_flow import recorded_mode
         recorded = recorded_mode(
             self.output_dir.parent / "native_share_bridge.json"
         )
@@ -1347,18 +1383,19 @@ class XiaocaoWechatLiveSubscription:
             (item for item in manifest["items"].values()
              if item.get("status") not in _TERMINAL
              and not self._recorded_inventory_only(item, recorded=recorded)),
-            key=lambda item: (item["published_at"], item["identity"]),
+            key=lambda item: (_acquisition_time(item), item["identity"]),
             reverse=True,
         )
         result = {
             "status": "scanned",
             "scanned_at": self._now(),
             "discovered_count": len(set(manifest["items"]) - previous),
+            **({"catalogue": catalogue} if catalogue is not None else {}),
             "expired_count": len(expired),
             "pending_items": [
                 {key: item[key] for key in (
                     "identity", "published_at", "status", "capture_job_id",
-                    "human_playback_deferred",
+                    "human_playback_deferred", "catalogue_source",
                 ) if key in item}
                 for item in pending
             ],
@@ -1377,7 +1414,7 @@ class XiaocaoWechatLiveSubscription:
                 for item in manifest["items"].values()
                 if item.get("status") == "discovered"
             ),
-            key=lambda item: (item["published_at"], item["identity"]),
+            key=lambda item: (_acquisition_time(item), item["identity"]),
         )
         if len(discovered) < 2:
             return
@@ -1404,6 +1441,8 @@ class XiaocaoWechatLiveSubscription:
             if item.get("status") not in {
                 "discovered", "page_resolved", "capture_armed", "awaiting_playback",
             }:
+                continue
+            if "catalogue_source" in item:
                 continue
             published = datetime.fromisoformat(item["published_at"])
             if published.tzinfo is None or published > cutoff:
@@ -1566,6 +1605,7 @@ class XiaocaoWechatLiveSubscription:
             dict(item)
             for item in manifest["items"].values()
             if item.get("status") not in _TERMINAL
+            and "catalogue_source" not in item
             and item.get("human_playback_deferred") is not True
             and not XiaocaoWechatLiveSubscription._recorded_inventory_only(
                 item, recorded=recorded,
@@ -1587,7 +1627,7 @@ class XiaocaoWechatLiveSubscription:
         if browser_critical:
             return max(
                 browser_critical,
-                key=lambda item: (item["published_at"], item["identity"]),
+                key=lambda item: (_acquisition_time(item), item["identity"]),
             )
         inflight_captures = [
             item
@@ -1597,7 +1637,7 @@ class XiaocaoWechatLiveSubscription:
         if inflight_captures:
             return max(
                 inflight_captures,
-                key=lambda item: (item["published_at"], item["identity"]),
+                key=lambda item: (_acquisition_time(item), item["identity"]),
             )
         handoffs = [
             item for item in pending if item.get("status") == "handoff_ready"
@@ -1605,11 +1645,11 @@ class XiaocaoWechatLiveSubscription:
         if handoffs:
             return min(
                 handoffs,
-                key=lambda item: (item["published_at"], item["identity"]),
+                key=lambda item: (_acquisition_time(item), item["identity"]),
             )
         return max(
             pending,
-            key=lambda item: (item["published_at"], item["identity"]),
+            key=lambda item: (_acquisition_time(item), item["identity"]),
         )
 
     @staticmethod
@@ -1652,7 +1692,8 @@ class XiaocaoWechatLiveSubscription:
         )
         waiting_item = {
             "identity": item["identity"],
-            "published_at": item["published_at"],
+            **({"source_observed_at": _acquisition_time(item)} if "catalogue_source" in item else
+               {"published_at": item["published_at"]}),
             "status": status,
             "stage": stage,
             "capture_job_id": str(item.get("capture_job_id") or ""),
@@ -1667,6 +1708,9 @@ class XiaocaoWechatLiveSubscription:
             "category": "provider_wait",
             "code": wait_code,
         })
+        if state.get("blocking_capture_job_ids"):
+            waiting_item["blocking_capture_job_ids"] = state["blocking_capture_job_ids"]
+            waiting_item["code"] = "shared_capture_reconciliation_pending"
         observation = state.get("upload_observation")
         if isinstance(observation, dict) and stage == "cloud_handoff":
             waiting_item["upload_observation"] = observation
@@ -1833,7 +1877,7 @@ class XiaocaoWechatLiveSubscription:
                 for item in manifest["items"].values()
                 if item.get("status") == "handoff_ready"
             ),
-            key=lambda item: (item["published_at"], item["identity"]),
+            key=lambda item: (_acquisition_time(item), item["identity"]),
         )
         if ready:
             return self._dispatch_handoff(manifest, ready[0])
@@ -1845,7 +1889,7 @@ class XiaocaoWechatLiveSubscription:
                 if item.get("status") not in _TERMINAL
                 and str(item.get("capture_job_id") or "")
             ),
-            key=lambda item: (item["published_at"], item["identity"]),
+            key=lambda item: (_acquisition_time(item), item["identity"]),
         )
         for item in candidates:
             state = self.capture_driver.published_handoff(
@@ -2664,6 +2708,39 @@ class XiaocaoWechatLiveSubscription:
             **fields,
         )
 
+    def pending_catalogue_captures(self) -> dict[str, Any]:
+        """List exact eligible recordings after checking the normal course session."""
+        from .recorded_flow import catalogue_replay_not_before, scan_catalogue
+
+        manifest = self._load()
+        scan = scan_catalogue(self, manifest, check_session=True)
+        if scan is None:
+            return {"status": "disabled"}
+        available = set(scan["available_identities"])
+        now = self.clock()
+        pending = []
+        for item in manifest["items"].values():
+            source = item.get("catalogue_source")
+            if not source or item["status"] in _TERMINAL or item.get("human_playback_deferred") is True:
+                continue
+            inflight = item.get("activated") or item["status"] == "handoff_ready"
+            due = item.get("recorded_next_poll_at")
+            if inflight or (item["identity"] in available
+                and now >= catalogue_replay_not_before(source)
+                and (not due or now >= datetime.fromisoformat(due))):
+                pending.append(item)
+        pending.sort(key=lambda item: (
+            item["status"] in {"handoff_ready", "playback_activated"},
+            item["catalogue_source"]["source_event_date"],
+            item["identity"],
+        ), reverse=True)
+        return {
+            "status": "scanned",
+            "catalogue_pending": [item["identity"] for item in pending],
+            "catalogue_held": scan["held"],
+            "catalogue_unresolved": scan["unresolved"],
+        }
+
     def run_once(
         self,
         *,
@@ -2671,8 +2748,11 @@ class XiaocaoWechatLiveSubscription:
         opencli_profile: str | None = None,
         only_identity: str | None = None,
         backfill_since: str | None = None,
+        media_only: bool = False,
     ) -> dict[str, Any]:
         manifest = self._load()
+        if media_only and (only_identity is None or not (manifest['items'].get(only_identity) or {}).get('catalogue_source')):
+            raise EnrichmentError('media-only capture requires an exact catalogue item')
         from .recorded_flow import recorded_mode
         recorded=recorded_mode(self.output_dir.parent/'native_share_bridge.json')
         deferred = manifest["items"].get(only_identity) if only_identity else None
@@ -2682,7 +2762,7 @@ class XiaocaoWechatLiveSubscription:
                     "reason": "direct_user_defer", "user_resume_required": True}
         if only_identity and recorded:
             original_item=manifest['items'].get(only_identity)
-            if original_item and not any(original_item.get(k) for k in ('source_identity','candidate_id','media_request_observed','handoff_id')):
+            if original_item and 'catalogue_source' not in original_item and not any(original_item.get(k) for k in ('source_identity','candidate_id','media_request_observed','handoff_id')):
                 from .recorded_flow import annotate_inventory
                 originals=annotate_inventory(parse_xiaocao_live_messages(
                     read_original_history(self.history_reader,original_item['published_at'])),
@@ -2728,6 +2808,7 @@ class XiaocaoWechatLiveSubscription:
             if (
                 item.get("status") == "superseded"
                 and not item.get("capture_job_id")
+                and "catalogue_source" not in item
                 and datetime.fromisoformat(item["published_at"])
                 > datetime.fromisoformat(self._now()) - timedelta(hours=72)
             ):
@@ -2748,7 +2829,22 @@ class XiaocaoWechatLiveSubscription:
         if item is None:
             return {"status": "no_update"}
 
-        if (
+        if "catalogue_source" in item and item.get("activated") is not True:
+            from .recorded_flow import catalogue_queue_blockers
+            blockers = catalogue_queue_blockers(self, manifest, except_identity=item["identity"])
+            if blockers:
+                return self._waiting(item, {
+                    "status": "shared_capture_reconciliation_pending",
+                    "blocking_capture_job_ids": blockers,
+                })
+
+        if item["status"] == "discovered" and "catalogue_source" in item:
+            from .catalogue_source import validate_catalogue_item
+            if not recorded:
+                raise EnrichmentError("catalogue recording requires the recorded course route")
+            validate_catalogue_item(item, item["identity"])
+            item = self._transition(manifest, item, "page_resolved")
+        elif (
             item["status"] == "discovered"
             and item.get("entry_kind") == "wechat_mini_program"
         ):
@@ -2805,9 +2901,15 @@ class XiaocaoWechatLiveSubscription:
         playback_checked = False
         capture_reconciled = False
         resource_id = str(item.get("source_identity") or "").rsplit(":", 1)[-1]
+        recorded_observation_pending = False
+        if recorded and item["status"] in {"capture_armed", "awaiting_playback"} and item.get("activated") is not True:
+            service = self.capture_driver._service(item["identity"])
+            snapshot = service.capture_store.latest(item["capture_job_id"]) or {}
+            recorded_observation_pending = bool(snapshot.get("recorded_parts"))
         if (
             item["status"] in {"capture_armed", "awaiting_playback"}
             and resource_id.startswith("l_")
+            and not recorded_observation_pending
             and not (item.get("human_playback_started_at") and item.get("activated") is not True)
         ):
             capture_state = self.capture_driver.advance_capture(
@@ -2847,7 +2949,11 @@ class XiaocaoWechatLiveSubscription:
                 return self._waiting(item, {"status": "awaiting_playback"})
 
         if item["status"] == "handoff_ready":
+            if media_only:
+                return {"status": "handoff_ready", "identity": item["identity"], "capture_job_id": item["capture_job_id"]}
             return self._dispatch_handoff(manifest, item)
+        if item["status"] in _TERMINAL:
+            return {"status": "no_update", "identity": item["identity"], "terminal_status": item["status"]}
 
         if item["status"] == "awaiting_playback" and not capture_reconciled:
             item = self._check_playback(
@@ -2858,6 +2964,8 @@ class XiaocaoWechatLiveSubscription:
             playback_checked = True
             if item["status"] == "awaiting_playback":
                 return self._waiting(item, {"status": "awaiting_playback"})
+            if item["status"] in _TERMINAL:
+                return {"status": "no_update", "identity": item["identity"], "terminal_status": item["status"]}
 
         try:
             state = self.capture_driver.advance(
@@ -2865,6 +2973,7 @@ class XiaocaoWechatLiveSubscription:
                 item["capture_job_id"],
                 opencli_session=opencli_session,
                 opencli_profile=opencli_profile,
+                **({"media_only": True} if media_only else {}),
             )
         except InvalidSourcePage as exc:
             raise EnrichmentDiagnosticError(
@@ -2873,6 +2982,8 @@ class XiaocaoWechatLiveSubscription:
                 code="xiaocao_live_source_identity_invalid",
                 stage="compressed_capture",
             ) from exc
+        if media_only:
+            return {**state, "identity": item["identity"], "capture_job_id": item["capture_job_id"]}
         if (
             not playback_checked
             and item["status"] in {"awaiting_playback", "playback_activated"}

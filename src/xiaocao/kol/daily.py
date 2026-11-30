@@ -2991,6 +2991,26 @@ class DailyCoordinator:
                     self._append("blocker_cleared", slot=slot, source=source,
                                  blocker_key=blocker["blocker_key"])
 
+    def clear_catalogue_login_notice(self, source: str, *, slot: str) -> None:
+        """Allow a later logout to notify again after a verified course-list read."""
+        with self._locked():
+            latest = next((row for row in reversed(self.events())
+                if row.get("source") == source
+                and row.get("event") in {"blocker_notified", "blocker_cleared"}), None)
+            if (latest and latest["event"] == "blocker_notified"
+                and latest.get("blocker_key") == "xiaocao-recorded-course-login"):
+                self._append("blocker_cleared", slot=slot, source=source,
+                             blocker_key=latest["blocker_key"])
+
+    def record_catalogue_capture_progress(self, source: str, outcome: dict[str, Any], *, slot: str) -> None:
+        """Keep website item results without replacing the legacy sweep projection."""
+        progress = WriterProgress.from_dict(outcome["writer_progress"])
+        with self._locked():
+            if progress.status == "repair_required":
+                self.convergence.record(progress, slot=slot)
+            self._append("catalogue_capture_progressed", slot=slot, source=source,
+                         result=outcome, coordinator_source_video_bytes=0)
+
     @staticmethod
     def _legacy_busy_result() -> dict[str, Any]:
         return {

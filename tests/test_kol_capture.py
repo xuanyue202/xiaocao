@@ -659,3 +659,25 @@ def test_checkpoint_records_async_boundary_and_rejects_unknown_status(tmp_path):
         pass
     else:
         raise AssertionError("unknown checkpoint status must fail")
+
+
+def test_recorded_catalogue_candidate_names_file_with_event_day():
+    url = "https://encrypt-k-vod.xet.tech/12345678123456789/v.f421220.m3u8"
+    row = {"id": "recording", "captured": "2026-11-30 18:18:35",
+           "media_type": "m3u8", "url": url + "?sign=private"}
+    resource_id = "v_6b0c3875e4b0694c5c20bf28"
+    title = "11月29日复盘大师班直播"
+    current = {
+        "candidate_key": "id:recording", "expected_media_file_id": "123456789",
+        "expected_source": {"source_resource_id": resource_id},
+        "recorded_replay_binding": {
+            "catalogue_source": {"source_event_date": "2026-11-29"},
+            "candidate_id": row["id"], "media_file_id": "123456789",
+            "recording": {"title": title, "resource_id": resource_id},
+            "media_resource_sha256": hashlib.sha256(url.encode()).hexdigest(),
+        },
+    }
+
+    candidate = resolve_candidate(current, [row])
+    assert candidate["filename"] == f"20261129 {title}.mp4"
+    assert candidate["recorded_resource_id"] == resource_id

@@ -794,3 +794,48 @@ def test_recovery_cli_checks_original_history_before_catalogue(recorded, monkeyp
 
     assert cli.main() == 0
     assert observed == [(item, [item])]
+
+
+def test_catalogue_only_recorded_proof_uses_same_media_gates_without_wechat(recorded, monkeypatch):
+    from xiaocao.kol.catalogue_source import catalogue_source
+    from xiaocao.kol import xiaocao_wechat as wechat
+
+    root, _, driver, service, candidate, _, _ = recorded
+    source = catalogue_source({
+        'course_id': COURSE, 'resource_id': RESOURCE,
+        'title': '11月4日盘前大师班直播-2026-11-04 15:10:00',
+        'duration_seconds': 2311,
+    }, app_id=APP, observed_at='2026-11-04T15:09:45+08:00')
+    identity = source['identity']
+    item = {'identity': identity, 'catalogue_source': source, 'capture_job_id': CAPTURE,
+            'status': 'awaiting_playback'}
+    (root/'manifest.json').write_text(json.dumps({'schema_version': 1, 'items': {identity: item}}))
+    folder = root/'items'/identity
+    folder.mkdir()
+    claim = folder/'observation.json'
+    claim.write_text(json.dumps(dict(identity=identity, capture_job_id=CAPTURE, resource_id=RESOURCE,
+        observed_after='2026-11-04T15:09:59+08:00')))
+    catalog = service.sniffer_binary.parent/'elive_live_debug'/'json'/'0.json'
+    body = json.loads(catalog.read_text())
+    body['data']['list'][0]['chapter_title'] = source['title']
+    catalog.write_text(json.dumps(body))
+    detail = catalog.with_name('1.json')
+    detail_body = json.loads(detail.read_text())
+    detail_body['data']['video_info']['file_name'] = source['title']
+    detail.write_text(json.dumps(detail_body))
+    driver._service = lambda _identity: service
+    def unexpected_history():
+        pytest.fail('catalogue item must not read an original message')
+    monkeypatch.setattr(wechat, 'WechatCliHistoryReader', unexpected_history)
+    proof = collect_recorded_proof(root, identity, CAPTURE, candidate['id'],
+        player_duration=2310.761, player_left=True, driver=driver, observation_path=claim)
+    validate_recorded_proof(proof, item, CAPTURE)
+    assert proof['catalogue_source'] == source
+    assert 'source_message_sha256' not in proof and 'published_at' not in proof
+    with pytest.raises(EnrichmentError, match='recorded proof differs'):
+        validate_recorded_proof({**proof, 'published_at': source['observed_at']}, item, CAPTURE)
+    body['data']['subscribe'] = 0
+    catalog.write_text(json.dumps(body))
+    with pytest.raises(EnrichmentError, match='normal course entitlement'):
+        collect_recorded_proof(root, identity, CAPTURE, candidate['id'], player_duration=2310.761,
+            player_left=True, driver=driver, observation_path=claim)

@@ -10043,3 +10043,66 @@ def test_mailbox_response_invalid_is_agent_diagnostic(monkeypatch):
         kol_daily_script._read_mailbox_json({'operation':'send_mailbox_message'})
     assert exc.value.diagnostic_code=='mailbox_response_invalid'
     assert exc.value.diagnostic_stage=='mailbox_response'
+
+
+def test_scheduled_catalogue_queue_preserves_other_repairs_and_drains_exact_items(tmp_path):
+    from xiaocao.kol.writer_progress import normalize_source_result
+
+    root = tmp_path / "subscriptions"
+    root.mkdir()
+    (tmp_path / "native_share_bridge.json").write_text(json.dumps({"replay_catalog": {
+        "acquisition_mode": "recorded_course", "catalogue_discovery_since": "2026-11-29",
+    }}))
+    source = "xiaocao_wechat_live"
+    identities = ["kol-catalogue-" + n * 64 for n in "abc"]
+    calls = []
+    coordinator = DailyCoordinator(tmp_path / "coordinator")
+    older = normalize_source_result(source, {
+        "status": "waiting",
+        "waiting_items": [{"identity": "kol-wechat-" + "d" * 24,
+            "failure": {"category": "contract_error", "code": "unresolved_old_source",
+                        "stage": "recorded_catalog", "retryable": False}}],
+    }, failure_revision="a" * 40, provider_contract_version="xiaocao_writer_v1")
+    assert older.status == "repair_required"
+    coordinator.convergence.record(older, slot="2026-11-30T11:00:00+08:00")
+
+    def run(surface):
+        identity = surface.split(":", 1)[1]
+        calls.append(identity)
+        return {
+            "status": "no_update", "identity": identity, "terminal_status": "completed",
+            "handoff_dispatched": True, "capture_job_id": "kol-capture-" + identity[-1],
+            "handoff_id": identity[-64:], "mailbox_outcome": "created",
+            "mailbox_content_sha256": "e" * 64,
+        }
+
+    runtime = SimpleNamespace(
+        args=SimpleNamespace(xiaocao_wechat_output_dir=root),
+        xiaocao_catalogue_pending=lambda: {
+            "status": "scanned", "catalogue_pending": identities, "catalogue_held": [],
+            "catalogue_unresolved_count": 0,
+        },
+        xiaocao_wechat_narrow_resume=run,
+    )
+    outcome = kol_daily_script._capture_catalogue_queue(runtime, coordinator, slot="2026-11-30T11:00:00+08:00")
+    assert outcome["status"] == "completed"
+    assert calls == identities
+    assert coordinator.convergence.active_progress(source).item_identity == older.item_identity
+    assert all(row["event"] == "catalogue_capture_progressed" for row in coordinator.events())
+
+
+def test_catalogue_login_notice_can_fire_again_after_verified_session(tmp_path):
+    source = "xiaocao_wechat_live"
+    key = "xiaocao-recorded-course-login"
+    slot = "2026-11-30T11:00:00+08:00"
+    coordinator = DailyCoordinator(tmp_path)
+    notices = []
+    def notify():
+        return coordinator.notify_user_action(source=source, blocker_key=key, action="扫码",
+                                              blocker_sender=lambda *args: notices.append(args))
+    assert notify()
+    assert not notify()
+    coordinator.clear_catalogue_login_notice(source, slot=slot)
+    assert notify()
+    assert len(notices) == 2
+    assert any(row["event"] == "blocker_cleared" and row["slot"] == slot for row in coordinator.events())

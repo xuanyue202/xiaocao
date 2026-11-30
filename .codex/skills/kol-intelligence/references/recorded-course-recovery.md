@@ -24,6 +24,49 @@ without waiting out the 20-minute input deadline.
 The standalone helper below is only for a reconciled idle
 same-original repair with no active capture runner.
 
+## Scheduled discovery from the course list
+
+The website-origin queue is enabled by a reviewed local
+`replay_catalog.catalogue_discovery_since` cutoff. Use the current
+`capture-local` slot and never start a duplicate source runner. The first
+Browser action is `inspect_recorded_course_session` in the existing OpenCLI
+`xiaocao-recorded-course` Edge profile. Read the exact configured course page.
+If the course preview requires joining, use the existing normal navigation
+once. On a genuine login page leave the WeChat QR code in Edge for the user.
+The user only scans. Return to the same course and reply with exactly
+`action`, `subscription_id`, and `status=course_list_ready` after reading
+back the list. If the user cannot scan within the current input wait, return
+`status=account_login_required` with the same action and ID. A changed layout
+or OpenCLI transport error alone is neither a login page nor an empty catalogue.
+
+The runner reconciles exact course and resource IDs with existing captures,
+then uses the same `observe_authorized_recorded_course` request for each
+eligible exact video. The listener must be armed before visiting the player.
+The page's lack of a download button and the anonymous `is_drm` metadata
+field do not establish the result of the existing authorized listener path.
+Prove entitlement, the exact catalogue/detail/play mapping and finite media
+through the existing checks before advancing. The directory date and observation
+time are kept as separate facts. If a list title omits the year, the same
+resource's detail may supply it through the matching versioned merchant
+filename. Keep both titles and verify the filename again during entitled
+playback. A newly observed, ambiguous or split title remains a concrete pending
+item until its exact resource can be verified.
+
+When transfer access is unavailable, validate one explicitly selected
+resource and date with `capture-xiaocao-item --xiaocao-catalogue-media RESOURCE DATE`.
+Keep the same source slot and retained PTY. After a fresh entitled observation,
+this command uses the existing download claim, validates the compressed media
+and records listener cleanup. The result is a local media receipt. Continue the
+same subscription identity for transfer once the normal adapter is available.
+
+Turn on website-origin sending only after confirming that the authoritative
+remote writer accepts the date-only catalogue capsule. Its verified transcript
+can be retained while publication-time evidence is unresolved. Never treat
+the observation time as original publication or trigger decisions from it.
+Use the normal OpenCLI Netdisk adapter and same-ID mailbox readback. Run the
+exact capture acceptance and existing U7 cleanup only when all their evidence
+is available.
+
 ## Browser transport recovery through OpenCLI
 
 Codex CUA `native pipe closed before response` does not establish an Edge,

@@ -3270,7 +3270,9 @@ class ConvergenceLedger:
                 raise ProgressContractError("repair lifecycle target is ambiguous")
         return observations, latest_by_target
 
-    def active_progress(self, adapter: str) -> WriterProgress | None:
+    def active_progress(
+        self, adapter: str, *, item_identity: str | None = None, narrow_resume_surface: str | None = None,
+    ) -> WriterProgress | None:
         """Recover the latest unclosed repair owned by one adapter."""
 
         adapter_name = _safe_token(adapter, field_name="adapter")
@@ -3283,7 +3285,7 @@ class ConvergenceLedger:
             key=lambda item: item[1][0],
             reverse=True,
         ):
-            if target_adapter != adapter_name:
+            if target_adapter != adapter_name or (narrow_resume_surface is not None and _surface != narrow_resume_surface):
                 continue
             if row.get("event") != "failure_observed":
                 continue
@@ -3298,7 +3300,9 @@ class ConvergenceLedger:
                 raise ProgressContractError(
                     "active convergence row lacks persisted progress"
                 )
-            return WriterProgress.from_dict(progress)
+            selected = WriterProgress.from_dict(progress)
+            if item_identity is None or selected.item_identity == item_identity:
+                return selected
         return None
 
     def progress_for_fingerprint(

@@ -709,6 +709,7 @@ def _read_agent_line(request: dict[str, Any]) -> str:
             "activate_xiaoetong_mini_program": 20 * 60,
             "resolve_xiaoetong_page": 20 * 60,
             "observe_authorized_recorded_course": 20 * 60,
+            "inspect_recorded_course_session": 5 * 60,
         }.get(request.get("action"))
         emitted = dict(request)
         deadline = None
@@ -2674,6 +2675,83 @@ def _follow_cloud_handoff(
         _cloud_handoff_sleep(CLOUD_HANDOFF_POLL_SECONDS)
 
 
+def _capture_catalogue_queue(runtime: "DailyRuntime", coordinator: DailyCoordinator, *, slot: str) -> dict[str, Any]:
+    """Drain website sources serially under the same local source ownership."""
+    source = "xiaocao_wechat_live"
+    from xiaocao.kol.recorded_flow import catalogue_discovery_enabled
+    if not catalogue_discovery_enabled(runtime.args.xiaocao_wechat_output_dir.parent / "native_share_bridge.json"):
+        return {"status": "disabled"}
+    with coordinator._source_locked(source):
+        surface = f"{source}:source"
+        adapter_blocker = coordinator.convergence.active_progress(source, narrow_resume_surface=surface)
+        adapter_closure = coordinator.convergence.pending_resume(source, narrow_resume_surface=surface)
+        if adapter_blocker is not None or adapter_closure is not None:
+            progress = adapter_blocker if adapter_blocker is not None else adapter_closure[0]
+            return {"status": "waiting", "code": "source_level_reconciliation_required",
+                    "writer_progress": progress.to_dict()}
+        if not slot:
+            raise DailyError("catalogue queue has no acquired schedule slot")
+        def notify_if_needed(result):
+            progress = WriterProgress.from_dict(result["writer_progress"])
+            if progress.status == "user_action_required":
+                result["notification_sent"] = coordinator.notify_user_action(
+                    source=source, blocker_key=str(progress.details["blocker_identity"]),
+                    action=str(progress.details["action"]), blocker_sender=_sender,
+                )
+            return progress
+
+        pending = _classified_narrow_source(
+            source, lambda _surface: {**runtime.xiaocao_catalogue_pending(), "status": "no_update"},
+        )(f"{source}:source")
+        if "catalogue_pending" not in pending:
+            notify_if_needed(pending)
+            coordinator.record_catalogue_capture_progress(source, pending, slot=slot)
+            return pending
+
+        coordinator.clear_catalogue_login_notice(source, slot=slot)
+        results = []
+        for identity in pending["catalogue_pending"]:
+            active = coordinator.convergence.active_progress(source, item_identity=identity)
+            closure = coordinator.convergence.pending_resume(source, item_identity=identity)
+            if active is not None or closure is not None:
+                repair = active if active is not None else closure[0]
+                results.append({
+                    "status": "waiting", "identity": identity,
+                    "code": "same_item_repair_pending" if active is not None else "same_item_resume_pending",
+                    "writer_progress": repair.to_dict(),
+                })
+                continue
+            result = _classified_narrow_source(source, runtime.xiaocao_wechat_narrow_resume)(
+                f"{source}:{identity}",
+            )
+            progress = notify_if_needed(result)
+            coordinator.record_catalogue_capture_progress(source, result, slot=slot)
+            if (progress.status == "wait_until" and (
+                _cloud_handoff_binding(result) or _cloud_handoff_binding(result, stage="compressed_capture")
+            )):
+                result = _classified_narrow_source(
+                    source, lambda _surface: _follow_cloud_handoff(runtime, result) or result,
+                )(f"{source}:{identity}")
+                notify_if_needed(result)
+                coordinator.record_catalogue_capture_progress(source, result, slot=slot)
+            results.append(result)
+            if result.get("handoff_dispatched") or result.get("already_completed"):
+                continue
+            waits = result.get("waiting_items") or []
+            if (len(waits) == 1 and waits[0].get("code") in {
+                "replay_check_not_due", "recording_not_published", "catalogue_resource_already_owned",
+            }):
+                continue
+            break
+        return {
+            "status": "waiting" if pending["catalogue_held"] or pending.get("catalogue_unresolved") or any(
+                not (item.get("handoff_dispatched") or item.get("already_completed")) for item in results
+            ) else "completed" if results else "no_update",
+            "results": results, "held": pending["catalogue_held"],
+            "unresolved": pending.get("catalogue_unresolved", []),
+        }
+
+
 def _remote_runtime_path() -> str:
     """Find installed browser tools without depending on a login shell."""
     path = capture_runtime_environment()["PATH"]
@@ -4341,6 +4419,17 @@ class DailyRuntime:
                 service.import_handoff_capsule(handoff)
             job_id = str(handoff["netdisk_job_id"])
             state = service.netdisk.status(job_id)
+            if "source_catalogue" in handoff and state.get("status") in {"verified", "decided"}:
+                # Preserve the remote archive/transcript. Its recording date is
+                # not independent publication time for decisions or reminders.
+                waiting += 1
+                waiting_items.append({
+                    "identity": str(handoff["capture_job_id"]),
+                    "stage": "source_evidence",
+                    "code": "recorded_publication_time_unverified",
+                    "source_event_date": handoff["source_event_date"],
+                })
+                continue
             if state.get("status") == "decided":
                 result_path = Path(str(state.get("decision_result_path") or ""))
                 if result_path.is_file():
@@ -4513,6 +4602,7 @@ class DailyRuntime:
                     "published_at": source_publication_time(handoff),
                     "source_event_date": handoff.get("source_event_date"),
                     "source_event_date_precision": handoff.get("source_event_date_precision"),
+                    "source_time_basis": handoff.get("source_time_basis"),
                     "handoff_published_at": handoff["published_at"],
                     "captured_at": str(
                         handoff.get("captured_at") or handoff["published_at"]
@@ -4656,12 +4746,7 @@ class DailyRuntime:
             f"{progress.details['readback_operation']}"
         )
 
-    def xiaocao_wechat(
-        self,
-        *,
-        only_identity: str | None = None,
-        discovery_only: bool = False,
-    ) -> dict[str, Any]:
+    def _xiaocao_subscription(self) -> XiaocaoWechatLiveSubscription:
         history = WechatCliHistoryReader(
             self.args.xiaocao_wechat_contact,
             executable=self.args.wechat_cli,
@@ -4673,7 +4758,7 @@ class DailyRuntime:
         )
         if not hasattr(self, "_human_entry_session_id"):
             self._human_entry_session_id = uuid4().hex
-        subscription = XiaocaoWechatLiveSubscription(
+        return XiaocaoWechatLiveSubscription(
             self.args.xiaocao_wechat_output_dir,
             history_reader=history,
             browser_exchange=_read_agent_json,
@@ -4684,6 +4769,43 @@ class DailyRuntime:
             human_entry_session_id=self._human_entry_session_id,
             playback_route=XIAOCAO_PLAYBACK_ROUTE_WECHAT_MINI_PROGRAM,
         )
+    def xiaocao_catalogue_pending(self) -> dict[str, Any]:
+        return self._xiaocao_subscription().pending_catalogue_captures()
+
+    def xiaocao_catalogue_media(self, resource: str, day: str) -> dict[str, Any]:
+        """Validate one entitled catalogue video while transfer is unavailable."""
+        from xiaocao.kol.recorded_flow import scan_catalogue
+
+        sub = self._xiaocao_subscription()
+        manifest = sub._load()
+        scan = scan_catalogue(sub, manifest, check_session=True, exact_resource=(resource, day))
+        if scan is None:
+            raise DailyError("exact catalogue media requires recorded-course mode")
+        identities = scan["available_identities"]
+        if len(identities) != 1:
+            return {"status": "waiting", "code": "exact_catalogue_item_unavailable",
+                    "held": scan["held"], "resource_id": resource, "event_date": day}
+        identity = identities[0]
+        while True:
+            result = sub.run_once(
+                opencli_session=self.args.xiaocao_enrichment_session,
+                opencli_profile=self.args.opencli_profile,
+                only_identity=identity,
+                media_only=True,
+            )
+            if result.get("user_resume_required") or result.get("status") not in {
+                "download_claimed", "download_retry_claimed", "downloading",
+            }:
+                return result
+            _cloud_handoff_sleep(CLOUD_HANDOFF_POLL_SECONDS)
+
+    def xiaocao_wechat(
+        self,
+        *,
+        only_identity: str | None = None,
+        discovery_only: bool = False,
+    ) -> dict[str, Any]:
+        subscription = self._xiaocao_subscription()
         if discovery_only:
             return subscription.discover()
         run_kwargs: dict[str, Any] = {
@@ -5457,6 +5579,8 @@ def main() -> int:
         help="Resume a local official-account capture repair without remote processing",
     )
     parser.add_argument("--source-identity")
+    parser.add_argument("--xiaocao-catalogue-media", nargs=2, metavar=("RESOURCE", "DATE"),
+                        help="Validate one exact catalogue recording locally without dispatching a transfer")
     parser.add_argument("--recorded-terminal-binary", type=Path)
     parser.add_argument("--recorded-terminal-sha256")
     parser.add_argument(
@@ -5493,6 +5617,12 @@ def main() -> int:
         default="site:baidu-netdisk",
     )
     args = parser.parse_args()
+    if args.xiaocao_catalogue_media:
+        resource, day = args.xiaocao_catalogue_media
+        if (args.command != "capture-xiaocao-item" or args.source_identity or args.xiaocao_backfill_since
+            or args.recorded_terminal_binary or not re.fullmatch(r"v_[0-9a-f]{24}", resource)
+            or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day)):
+            parser.error("--xiaocao-catalogue-media requires an exact resource and date on capture-xiaocao-item")
     if args.local_capture and (
         args.command != "resume-source-repair"
         or args.source_adapter != "wechat_official_accounts"
@@ -5941,6 +6071,15 @@ def main() -> int:
             if follow_result is not None:
                 _print(follow_result)
             if result.get("status") != "outside_window":
+                try:
+                    catalogue = _capture_catalogue_queue(runtime, service, slot=str(result.get("slot") or ""))
+                except SourceExecutionBusy:
+                    catalogue = {"status": "waiting", "code": "xiaocao_source_busy"}
+                if catalogue.get("status") not in {"no_update", "disabled"}:
+                    _print({"xiaocao_catalogue": catalogue})
+                if catalogue.get("status") == "waiting":
+                    exit_code = max(exit_code, 2)
+            if result.get("status") != "outside_window":
                 # Xiaocao's retained capture and handoff have priority. A companion
                 # connection prompt must never delay the primary source's work.
                 companion = _run_liuguan_local_companion()
@@ -5953,6 +6092,28 @@ def main() -> int:
     if args.command == "capture-xiaocao-item":
         from xiaocao.kol.human_playback import human_capture_network_owner
         with human_capture_network_owner(args.xiaocao_wechat_output_dir.parent / "native_share_bridge.json"):
+            if args.xiaocao_catalogue_media:
+                runtime = DailyRuntime.__new__(DailyRuntime)
+                runtime.args = args
+                with service._source_locked("xiaocao_wechat_live"):
+                    try:
+                        outcome = runtime.xiaocao_catalogue_media(*args.xiaocao_catalogue_media)
+                    except (EnrichmentError, DailyError) as exc:
+                        def failure(_surface):
+                            raise exc
+
+                        outcome = _classified_narrow_source(
+                            "xiaocao_wechat_live", failure,
+                        )("xiaocao_wechat_live:source")
+                        progress = WriterProgress.from_dict(outcome["writer_progress"])
+                        if progress.status == "user_action_required":
+                            outcome["notification_sent"] = service.notify_user_action(
+                                source="xiaocao_wechat_live",
+                                blocker_key=str(progress.details["blocker_identity"]),
+                                action=str(progress.details["action"]), blocker_sender=_sender,
+                            )
+                    _print(outcome)
+                return 0 if outcome.get("status") == "media_validated" else 2
             if not args.source_identity:
                 raise DailyError(
                     "capture-xiaocao-item requires the manifest identity"

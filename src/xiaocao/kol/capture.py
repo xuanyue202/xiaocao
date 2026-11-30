@@ -14,7 +14,7 @@ import re
 from base64 import urlsafe_b64decode
 from binascii import Error as Base64Error
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import (
@@ -375,7 +375,10 @@ def resolve_candidate(
     selected = max(matches, key=_captured_sort_key) if matches else None
     if selected and recorded:
         title = recorded['recording']['title']
-        day = datetime.fromisoformat(recorded['published_at']).strftime('%Y%m%d')
+        source = recorded.get('catalogue_source')
+        event_day = (date.fromisoformat(source['source_event_date']) if source is not None
+                     else datetime.fromisoformat(recorded['published_at']).date())
+        day = event_day.strftime('%Y%m%d')
         result = {**selected, 'live_id':str(selected.get('live_id') or ''), 'title': title, 'filename': f'{day} {title}.mp4',
             'recorded_resource_id': recorded['recording']['resource_id'],
             'recorded_media_file_id': recorded['media_file_id']}

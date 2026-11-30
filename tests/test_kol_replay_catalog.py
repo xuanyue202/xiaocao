@@ -5,7 +5,7 @@ import pytest
 
 from xiaocao.kol.replay_catalog import (
     ReplayCatalogConfig, ReplayCatalogError, ReplayCatalogReader, inspect_original,
-    verify_original,
+    verify_original, match_recordings,
 )
 
 
@@ -54,15 +54,14 @@ def page(rows, total=None):
 
 
 def test_mixed_live_catalogue_keeps_unrelated_recording_but_blocks_same_day():
-    from xiaocao.kol.replay_catalog import match_original
     live_id = 'l_' + 'a' * 24
     live = dict(course_id=CONFIG.course_id, chapter_id=live_id,
                 chapter_title='11月27日复盘大师班直播YJ', resource_type=4,
                 video_length=None, jump_url='/v4/course/alive/' + live_id + '?type=2')
     rows = ReplayCatalogReader(CONFIG, session=Session([page([row(), live])])).read()
-    assert match_original(rows, ITEM['published_at'])['resource_id'] == row()['chapter_id']
+    assert match_recordings(rows, ITEM['published_at'])[0]['resource_id'] == row()['chapter_id']
     with pytest.raises(ReplayCatalogError, match='recorded_session_live_entry_requires_inspection'):
-        match_original(rows, '2026-11-27T17:00:00+08:00')
+        match_recordings(rows, '2026-11-27T17:00:00+08:00')
     live['jump_url'] = 'https://foreign.example/v4/course/alive/' + live_id
     with pytest.raises(ReplayCatalogError, match='catalog_resource_binding_invalid'):
         ReplayCatalogReader(CONFIG, session=Session([page([row(), live])])).read()
@@ -72,11 +71,10 @@ def test_mixed_live_catalogue_keeps_unrelated_recording_but_blocks_same_day():
 
 
 def test_dated_recap_title_without_expected_wording_needs_review():
-    from xiaocao.kol.replay_catalog import match_original
     candidate = {'resource_id': 'v_' + 'b' * 24, 'title': '11月25日复盘直播',
                  'duration_seconds': 2611}
     with pytest.raises(ReplayCatalogError, match='recorded_session_title_unverified'):
-        match_original([candidate], '2026-11-25T17:22:00+08:00')
+        match_recordings([candidate], '2026-11-25T17:22:00+08:00')
 
 
 def test_manual_recording_authorization_binds_only_exact_original_and_resource():
@@ -232,11 +230,38 @@ def test_multipart_recording_is_an_agent_repair_not_unpublished_or_one_part_acce
             row(1, '11月4日复盘大师班直播片段1'),
             row(2, '11月4日复盘大师班直播片段2'),
         ])]))
-    with pytest.raises(ReplayCatalogError, match='recorded_course_multipart_requires_assembly'):
+    with pytest.raises(ReplayCatalogError, match='recorded_session_ambiguous'):
         inspect_original(CONFIG, item, now=now, session=Session([page([
             row(1, '11月4日复盘大师班直播'),
             row(2, '11月4日复盘大师班直播片段2'),
         ])]))
+
+
+def test_multipart_catalogue_selects_complete_ordered_set_only():
+    item = {**ITEM, 'published_at':'2026-11-04T17:00:00+08:00'}
+    rows = [row(2, '11月4日复盘大师班直播片段2'),
+            row(1, '11月4日复盘大师班直播片段1')]
+    result = inspect_original(CONFIG,item,now=NOW.replace(hour=22),
+        allow_multipart=True,session=Session([page(rows)]))
+    assert result['status']=='recorded_replay_parts_found'
+    assert [r['resource_id'] for r in result['recordings']]==[row(1)['chapter_id'],row(2)['chapter_id']]
+    assert result['recording'] is None
+    with pytest.raises(ReplayCatalogError,match='recorded_session_ambiguous'):
+        inspect_original(CONFIG,item,now=NOW.replace(hour=22),
+            allow_multipart=True,session=Session([page(rows[1:])]))
+    duplicate = [dict(resource_id='v_'+'1'*24, title=f'11月4日复盘大师班直播片段{i}')
+                 for i in (1, 2)]
+    with pytest.raises(ReplayCatalogError,match='recorded_session_ambiguous'):
+        match_recordings(duplicate,item['published_at'])
+
+
+def test_dated_unfamiliar_session_with_suffix_is_not_unpublished():
+    item = {**ITEM, 'published_at': '2026-11-23T09:17:00+08:00'}
+    rows = [row(1, '11月23日盘前大师班直播YJ(35)-2026-11-23 10:27:29'),
+            row(2, '11月23日复盘大师班直播')]
+    with pytest.raises(ReplayCatalogError, match='recorded_session_title_unverified'):
+        inspect_original(CONFIG, item, now=NOW.replace(month=11, day=24, hour=11),
+                         session=Session([page(rows)]))
 
 
 def test_complete_pagination_and_total_changes():
@@ -353,6 +378,12 @@ def test_changed_share_token_requires_exact_same_message_catalogue_anchor():
             {**item, 'identity':'kol-wechat-'+'d'*24}], session=Session([]), now=NOW)
 
 
+def test_split_recording_does_not_hide_other_same_session_candidate():
+    from xiaocao.kol.replay_catalog import match_recordings
+    parts = [{'resource_id': f"v_{n:024x}", 'title': f"11月23日早盘大师班直播片段{n}", 'duration_seconds': 1800} for n in (1, 2)]
+    unfamiliar = {'resource_id': 'v_' + 'f'*24, 'title': '11月23日盘前大师班直播YJ(35)-2026-11-23 10:27:29', 'duration_seconds': 3988}
+    with pytest.raises(ReplayCatalogError, match='recorded_session_title_unverified'):
+        match_recordings(parts + [unfamiliar], '2026-11-23T09:17:00+08:00', preopen_start_at='2026-11-23T09:20:00+08:00')
 def test_evening_original_excludes_dated_preopen_but_rejects_mixed_sessions():
     from xiaocao.kol.replay_catalog import match_original
     published='2026-11-17T16:27:00+08:00'
