@@ -59,6 +59,12 @@ this command uses the existing download claim, validates the compressed media
 and records listener cleanup. The result is a local media receipt. Continue the
 same subscription identity for transfer once the normal adapter is available.
 
+The deployed course queue can set `replay_catalog.catalogue_delivery_mode` to
+`local_media` while the normal transfer surface is unavailable. Each sweep can
+discover and validate new local media, and it reuses existing media receipts.
+Report a new local validation as waiting for Handoff. Retain the file and its
+capture identifiers for the original cloud/mailbox continuation.
+
 Turn on website-origin sending only after confirming that the authoritative
 remote writer accepts the date-only catalogue capsule. Its verified transcript
 can be retained while publication-time evidence is unresolved. Never treat

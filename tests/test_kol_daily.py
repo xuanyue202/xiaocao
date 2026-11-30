@@ -10133,3 +10133,36 @@ def test_catalogue_media_resumes_a_bound_download_without_browser_login(monkeypa
     )
     assert runtime.xiaocao_catalogue_media(resource, "2026-11-29")["status"] == "media_validated"
     assert len(calls) == 1 and calls[0]["only_identity"] == identity and calls[0]["media_only"]
+
+
+def test_scheduled_local_media_validates_and_reuses_receipt_without_handoff(tmp_path):
+    root = tmp_path / "subscriptions"
+    root.mkdir()
+    (tmp_path / "native_share_bridge.json").write_text(json.dumps({"replay_catalog": {
+        "acquisition_mode": "recorded_course", "catalogue_discovery_since": "2026-11-29",
+        "catalogue_delivery_mode": "local_media",
+    }}))
+    identity = "kol-catalogue-" + "a" * 64
+    calls = []
+
+    def media(actual_identity):
+        assert actual_identity == identity
+        calls.append(actual_identity)
+        return {"status": "media_validated", "identity": identity,
+                "existing_media": len(calls) > 1}
+
+    runtime = SimpleNamespace(
+        args=SimpleNamespace(xiaocao_wechat_output_dir=root),
+        xiaocao_catalogue_bound=lambda: [identity],
+        xiaocao_catalogue_pending=lambda: {
+            "catalogue_pending": [identity], "catalogue_held": [], "catalogue_unresolved": [],
+        },
+        xiaocao_catalogue_media_for_identity=media,
+        xiaocao_wechat_narrow_resume=lambda _: pytest.fail("local mode cannot dispatch upload or Handoff"),
+    )
+    coordinator = DailyCoordinator(tmp_path / "coordinator")
+    first = kol_daily_script._capture_catalogue_queue(runtime, coordinator, slot="2026-11-30T11:00:00+08:00")
+    again = kol_daily_script._capture_catalogue_queue(runtime, coordinator, slot="2026-11-30T21:00:00+08:00")
+    assert first["status"] == "completed" and first["results"][0]["local_media_validated"]
+    assert again["status"] == "no_update" and again["results"][0]["existing_media"]
+    assert calls == [identity, identity]

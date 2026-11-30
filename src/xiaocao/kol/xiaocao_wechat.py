@@ -844,6 +844,7 @@ class XiaocaoLiveCaptureDriver:
                 cleanup = service.cleanup_sniffer(capture_job_id=capture_job_id)
                 return {
                     'status': 'media_validated', 'capture_job_id': capture_job_id,
+                    'existing_media': media.get('idempotent_replay') is True,
                     'media_sha256': media['media_sha256'], 'media_size_bytes': media['media_size_bytes'],
                     'media_duration_seconds': media['media_duration_seconds'],
                     'cleanup_status': cleanup['status'],

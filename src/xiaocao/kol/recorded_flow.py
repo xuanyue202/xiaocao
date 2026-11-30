@@ -324,6 +324,15 @@ def catalogue_discovery_enabled(config_path):
     return 'catalogue_discovery_since' in json.loads(config_path.read_text())['replay_catalog']
 
 
+def catalogue_delivery_mode(config_path):
+    """Select the local validation boundary before any transfer can be attempted."""
+    options = json.loads(config_path.read_text())['replay_catalog']
+    value = options.get('catalogue_delivery_mode', 'handoff')
+    if value not in {'local_media', 'handoff'}:
+        raise ReplayCatalogError('catalogue_delivery_mode_invalid')
+    return value
+
+
 def scan_catalogue(sub, manifest, *, check_session, exact_resource=None):
     """Admit published course discoveries while preserving existing capture claims."""
     from .catalogue_source import (
