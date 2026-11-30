@@ -5040,21 +5040,25 @@ def test_image_decision_requires_every_low_confidence_ocr_line_to_be_excluded_or
 
 
 @pytest.mark.parametrize(
-    ("ambiguous_text", "claim_text", "actionable", "error"),
+    ("ambiguous_text", "claim_text", "actionable", "error", "visual_review"),
     [
-        ("0", "11月30日左右见底", False, None),
-        ("0", "仓位0.5%", False, None),
-        ("0", "仓位10%", False, None),
-        ("0", "仓位0%", False, "excluded OCR ambiguity"),
-        ("0", "仓位为0", False, "excluded OCR ambiguity"),
-        ("0", "仓位0.", False, "excluded OCR ambiguity"),
-        ("0", "仓位0...", False, "excluded OCR ambiguity"),
-        ("0", "11月30日左右见底", True, "requires human confirmation"),
-        ("纳指持仓", "疑似纳指持仓", False, "excluded OCR ambiguity"),
+        ("0", "11月30日左右见底", False, None, None),
+        ("0", "仓位0.5%", False, None, None),
+        ("0", "仓位10%", False, None, None),
+        ("0", "仓位0%", False, "excluded OCR ambiguity", None),
+        ("0", "仓位为0", False, "excluded OCR ambiguity", None),
+        ("0", "仓位0.", False, "excluded OCR ambiguity", None),
+        ("0", "仓位0...", False, "excluded OCR ambiguity", None),
+        ("0", "11月30日左右见底", True, "requires.*review", None),
+        ("纳指持仓", "疑似纳指持仓", False, "excluded OCR ambiguity", None),
+        ("0", "仓位0%", True, None, "valid"),
+        ("0", "仓位0%", True, "requires.*review", "wrong_image"),
+        ("0", "仓位0%", True, "requires.*review", "missing_reviewer"),
+        ("0", "仓位0%", True, "requires.*review", "naive_time"),
     ],
 )
 def test_image_ocr_numeric_ambiguity_matches_a_number_not_its_digits(
-    tmp_path, ambiguous_text, claim_text, actionable, error,
+    tmp_path, ambiguous_text, claim_text, actionable, error, visual_review,
 ):
     service = LvSubscriptionService(tmp_path / "subscription", now=lambda: NOW)
     downloaded = tmp_path / "12.png"
@@ -5084,6 +5088,18 @@ def test_image_ocr_numeric_ambiguity_matches_a_number_not_its_digits(
         "text": ambiguous_text, "actionable": actionable,
         "human_confirmed": False, "reason": "单独评估低置信OCR行。",
     }]
+    if visual_review:
+        review = {"method": "original_image_visual_review",
+                  "image_sha256": evidence["original_sha256"],
+                  "reviewer_id": "test-visual-reviewer", "reviewed_at": NOW.isoformat()}
+        if visual_review == "wrong_image":
+            review["image_sha256"] = "0" * 64
+        elif visual_review == "missing_reviewer":
+            review.pop("reviewer_id")
+        elif visual_review == "naive_time":
+            review["reviewed_at"] = "2026-07-25T10:00:00"
+        item["ocr_ambiguity_assessment"][0].update(
+            resolved_text=ambiguous_text, resolution_evidence=review)
 
     if error:
         with pytest.raises(EnrichmentError, match=error):

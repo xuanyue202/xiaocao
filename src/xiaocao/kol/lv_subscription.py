@@ -8064,12 +8064,27 @@ try {
                         "OCR ambiguity assessment is incomplete"
                     )
                 if assessment["actionable"]:
+                    review = assessment.get("resolution_evidence")
+                    visual_reviewed = False
+                    if isinstance(review, dict):
+                        try:
+                            reviewed_at = datetime.fromisoformat(str(review.get("reviewed_at") or ""))
+                            visual_reviewed = (
+                                review.get("method") == "original_image_visual_review"
+                                and bool(str(review.get("reviewer_id") or "").strip())
+                                and reviewed_at.tzinfo is not None
+                                and reviewed_at <= self._time()
+                                and review.get("image_sha256") == ingest.get("original_sha256")
+                                == _sha256_file(original_path)
+                            )
+                        except (ValueError, OSError):
+                            visual_reviewed = False
                     if (
-                        assessment.get("human_confirmed") is not True
+                        not (assessment.get("human_confirmed") is True or visual_reviewed)
                         or not str(assessment.get("resolved_text") or "").strip()
                     ):
                         raise EnrichmentError(
-                            "actionable OCR ambiguity requires human confirmation"
+                            "actionable OCR ambiguity requires evidence-bound visual review"
                         )
                 elif text and (
                     # A UI count of 0 is not evidence for a claim about 30 or 0.5.

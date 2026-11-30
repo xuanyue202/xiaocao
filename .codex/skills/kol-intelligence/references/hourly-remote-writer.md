@@ -6,6 +6,21 @@ Use only on Ticket 07's remote sole-writer node. Local WeChat follows
 
 ## Runner and boundary
 
+### Automatic image OCR review
+
+Treat OCR confidence as an engine diagnostic, not image quality or a human gate.
+On a low-confidence image line, inspect the exact hash-bound image and correct
+the text automatically. Record each used line's `resolved_text` and
+`resolution_evidence` with `method=original_image_visual_review`, `image_sha256`,
+actual `reviewer_id` and aware `reviewed_at`. Keep UI/ad exclusions explicit.
+Use another recognition or visual pass for unclear material lines; ask the user
+only when repeated attempts still leave a decision-relevant ambiguity, stating
+the exact remaining alternatives and attempts. Never label Agent review as
+`human_confirmed`. Existing real human confirmations remain valid.
+
+Why: standard Chinese text can receive low Vision scores; the score alone
+previously blocked readable sources before the Agent could resolve them.
+
 Start through the task/hour launcher below and retain the original process
 for input requests. An already-bound exact continuation replaces `run`.
 
