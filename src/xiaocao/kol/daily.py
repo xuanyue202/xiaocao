@@ -3624,6 +3624,8 @@ class DailyCoordinator:
                         resume_progress.failure_fingerprint,
                         following=progress,
                         slot=slot,
+                        prior=resume_progress,
+                        outcome=outcome,
                     )
                 if structured_progress is not None:
                     structured_progress.validate_transition_to(
@@ -4118,6 +4120,8 @@ class DailyCoordinator:
                 prior.failure_fingerprint,
                 following=following,
                 slot=slot,
+                prior=prior,
+                outcome=outcome,
             )
             self._append(
                 "source_progressed",

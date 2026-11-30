@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
 
 import pytest
 
@@ -12,6 +13,7 @@ from xiaocao.kol.writer_progress import (
     RepairValidationReceipt,
     normalize_source_result,
     WriterProgress,
+    _acceptance_fingerprint_report,
 )
 
 
@@ -1064,6 +1066,144 @@ def test_repair_closure_refreshes_pending_resume(tmp_path):
         refreshed_revision
     )
     assert ledger.pending_resume("lv_text_image")[1] == closure
+
+
+def test_shared_fingerprint_closes_and_resumes_only_exact_source(tmp_path):
+    fingerprint = _fingerprint()
+    def progress(identity):
+        return WriterProgress.repair_required(
+            item_identity=identity, fingerprint=fingerprint, repair_revision=None,
+            affected_set_digest="d" * 64, claim_receipt_summary=_claim_summary(),
+            targeted_test_profile="kol_lv_download_recovery",
+            narrow_resume_surface=f"lv_text_image:{identity}", retryability="retryable",
+        )
+    first, second = progress("item-1"), progress("item-2")
+    ledger = ConvergenceLedger(tmp_path / "convergence.jsonl")
+    validation = RepairValidationLedger(tmp_path / "validation.jsonl")
+    slot = "2026-08-10T08:00+08:00"
+    ledger.record(first, slot=slot)
+    ledger.record(second, slot=slot)
+    with pytest.raises(ProgressContractError, match="multiple original targets"):
+        ledger.progress_for_fingerprint("lv_text_image", fingerprint.digest)
+    assert ledger.progress_for_fingerprint("lv_text_image", fingerprint.digest, item_identity="item-1") == first
+    subject = hashlib.sha256(b"kol-source-repair\nlv_text_image\nitem-1").hexdigest()
+    base = _repair_receipt(first)
+    receipt = validation.append(RepairValidationReceipt.create(
+        message_id=subject, content_sha256="d" * 64,
+        failure_fingerprint=base.failure_fingerprint, failure_revision=base.failure_revision,
+        failure_code=base.failure_code, failure_stage=base.failure_stage,
+        repair_revision=base.repair_revision, target_branch=base.target_branch,
+        target_branch_revision=base.target_branch_revision,
+        targeted_test_profile=base.targeted_test_profile,
+        test_command_digest=base.test_command_digest, test_result_sha256=base.test_result_sha256,
+        validated_at=base.validated_at,
+    ))
+    ledger.close_repair(fingerprint.digest, repair_receipt=receipt,
+                        validation_ledger=validation, slot=slot, item_identity="item-1",
+                        expected_progress=first)
+    assert ledger.active_progress("lv_text_image") == second
+    assert ledger.current(fingerprint.digest)["closed"] is False
+    report = _acceptance_fingerprint_report(ledger.events(), start=None,
+        recent_start_date=datetime.fromisoformat("2026-08-01").date(), baseline={})
+    assert report["fingerprints"]["open"] == [fingerprint.digest]
+    assert ledger.pending_resume("lv_text_image", item_identity="item-1")[0] == first
+    assert ledger.pending_resume("lv_text_image", item_identity="item-2") is None
+    with pytest.raises(ProgressContractError, match="changed original target"):
+        ledger.record_resume(fingerprint.digest, prior=first,
+            following=WriterProgress.continue_(item_identity="item-2", completed_stage="discovery",
+                next_stage="download", claim_receipt_summary={"claim_count": 0, "receipt_count": 0, "uncertain_effect_count": 0}), slot=slot)
+    ledger.record_resume(fingerprint.digest, prior=first, following=_progress_rows()["terminal"], slot=slot)
+    assert ledger.active_progress("lv_text_image") == second
+    assert ledger.pending_resume("lv_text_image", item_identity="item-1") is None
+
+
+@pytest.mark.parametrize("same_fingerprint", [True, False])
+def test_same_surface_distinct_items_fail_closed(tmp_path, same_fingerprint):
+    first = _progress_rows()["repair_required"]
+    fingerprint = _fingerprint() if same_fingerprint else FailureFingerprint(
+        adapter="lv_text_image", category="timeout", code="other_failure", stage="browser_eval",
+        failure_revision=FAILURE_REVISION, provider_contract_version="baidu_netdisk_download_v1")
+    other = WriterProgress.repair_required(item_identity="other", fingerprint=fingerprint,
+        repair_revision=None, affected_set_digest="d" * 64, claim_receipt_summary=_claim_summary(),
+        targeted_test_profile="kol_lv_download_recovery", narrow_resume_surface="lv_text_image:item-1",
+        retryability="retryable")
+    ledger = ConvergenceLedger(tmp_path / "convergence.jsonl")
+    slot = "2026-08-10T08:00+08:00"
+    ledger.record(first, slot=slot)
+    ledger.record(other, slot=slot)
+    with pytest.raises(ProgressContractError, match="surface has multiple original targets"):
+        ledger.active_progress("lv_text_image")
+    ledger._append({"event": "repair_closed", "slot": slot,
+                    "failure_fingerprint": first.failure_fingerprint,
+                    "repair_receipt": {"failure_fingerprint": first.failure_fingerprint}})
+    assert ledger.current(first.failure_fingerprint)["closed"] is False
+    report = _acceptance_fingerprint_report(ledger.events(), start=None,
+        recent_start_date=datetime.fromisoformat("2026-08-01").date(), baseline={})
+    assert first.failure_fingerprint in report["fingerprints"]["open"]
+
+
+def test_legacy_surface_selector_ignores_newer_unrelated_closure(tmp_path):
+    slot = "2026-08-10T08:00+08:00"
+    ledger = ConvergenceLedger(tmp_path / "convergence.jsonl")
+    validation = RepairValidationLedger(tmp_path / "validation.jsonl")
+    first = WriterProgress.repair_required(item_identity="lv_text_image:source", fingerprint=_fingerprint(),
+        repair_revision=None, affected_set_digest="d" * 64, claim_receipt_summary=_claim_summary(),
+        targeted_test_profile="kol_lv_download_recovery", narrow_resume_surface="lv_text_image:source", retryability="retryable")
+    second_fingerprint = FailureFingerprint(adapter="lv_text_image", category="identity_error",
+        code="different_failure", stage="browser_download_recovery", failure_revision=FAILURE_REVISION,
+        provider_contract_version="baidu_netdisk_download_v1")
+    second = WriterProgress.repair_required(item_identity="other", fingerprint=second_fingerprint,
+        repair_revision=None, affected_set_digest="d" * 64, claim_receipt_summary=_claim_summary(),
+        targeted_test_profile="kol_lv_download_recovery", narrow_resume_surface="lv_text_image:other", retryability="retryable")
+    for progress in (first, second):
+        ledger.record(progress, slot=slot)
+        receipt = validation.append(_repair_receipt(progress))
+        ledger.close_repair(progress.failure_fingerprint, repair_receipt=receipt, validation_ledger=validation, slot=slot)
+    assert ledger.pending_resume("lv_text_image")[0] == second
+    selected = ledger.pending_resume("lv_text_image", narrow_resume_surface="lv_text_image:source",
+                                     failure_fingerprint=first.failure_fingerprint)
+    assert selected[0] == first
+
+
+@pytest.mark.parametrize("terminal_status", ["expired", "historical_baseline", "superseded", "completed"])
+@pytest.mark.parametrize("new_handoff", [False, True])
+def test_exact_xiaocao_no_update_requires_completed_original(tmp_path, terminal_status, new_handoff):
+    fingerprint = FailureFingerprint(adapter="xiaocao_wechat_live", category="provider_contract_error",
+        code="original_catalog_binding_invalid", stage="recorded_catalog",
+        failure_revision=FAILURE_REVISION, provider_contract_version="xiaocao_writer_v1")
+    prior = WriterProgress.repair_required(item_identity="original", fingerprint=fingerprint,
+        repair_revision=None, affected_set_digest="d" * 64, claim_receipt_summary=_claim_summary(),
+        targeted_test_profile="kol_xiaocao_wechat_live_recorded_catalog",
+        narrow_resume_surface="xiaocao_wechat_live:original", retryability="retryable")
+    ledger = ConvergenceLedger(tmp_path / "convergence.jsonl")
+    validation = RepairValidationLedger(tmp_path / "validation.jsonl")
+    slot = "2026-08-10T08:00+08:00"
+    ledger.record(prior, slot=slot)
+    receipt = validation.append(_repair_receipt(prior, profile="kol_xiaocao_wechat_live_source_run"))
+    ledger.close_repair(fingerprint.digest, repair_receipt=receipt, validation_ledger=validation, slot=slot)
+    following = normalize_source_result("xiaocao_wechat_live", {"status": "no_update"},
+        failure_revision=FAILURE_REVISION, provider_contract_version="xiaocao_writer_v1")
+    outcome = {"status": "no_update", "identity": "original", "already_completed": terminal_status != "expired",
+               "terminal_status": terminal_status}
+    if new_handoff:
+        outcome.update(already_completed=False, handoff_dispatched=True,
+                       handoff_id="b" * 64, mailbox_content_sha256="f" * 64)
+    if terminal_status != "completed":
+        with pytest.raises(ProgressContractError, match="changed original target"):
+            ledger.record_resume(fingerprint.digest, prior=prior, following=following, slot=slot, outcome=outcome)
+    else:
+        assert ledger.record_resume(fingerprint.digest, prior=prior, following=following, slot=slot, outcome=outcome)["event"] == "repair_resumed"
+
+
+@pytest.mark.parametrize("outcome,expected", [("created", 1), ("already_present", 0)])
+def test_exact_xiaocao_handoff_effect_count_tracks_receipt(outcome, expected):
+    progress = normalize_source_result("xiaocao_wechat_live", {
+        "status": "no_update", "identity": "original", "terminal_status": "completed",
+        "handoff_dispatched": True, "handoff_id": "b" * 64,
+        "mailbox_content_sha256": "f" * 64, "mailbox_outcome": outcome,
+    }, failure_revision=FAILURE_REVISION, provider_contract_version="xiaocao_writer_v1")
+    assert progress.item_identity == "original"
+    assert progress.details["new_external_effect_count"] == expected
 
 
 def test_repair_closure_maps_post_claim_lv_browser_eval_to_download_recovery(

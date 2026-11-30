@@ -1653,6 +1653,11 @@ def test_repair_validation_accepts_xiaocao_wechat_source_profile(
         "-k",
         (
             "source_cli_narrow_runner_supports_xiaocao_wechat_live or "
+            "shared_fingerprint_closes_and_resumes_only_exact_source or "
+            "same_surface_distinct_items_fail_closed or "
+            "exact_xiaocao_no_update_requires_completed_original or "
+            "legacy_surface_selector_ignores_newer_unrelated_closure or "
+            "exact_xiaocao_handoff_effect_count_tracks_receipt or "
             "native_input_timeout or "
             "native_input_reads_long_utf8_reply_without_truncation or "
             "xiaoetong_recorded_video_source_identity_is_stable or "
