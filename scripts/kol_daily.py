@@ -5270,12 +5270,17 @@ def _source_repair_validation_progress(
     service: DailyCoordinator,
     adapter: str,
     failure_fingerprint: str,
+    item_identity: str | None = None,
 ) -> WriterProgress:
     # Reject a fingerprint shared by different originals before any active
     # projection can silently select one of those originals.
     exact_progress = service.convergence.progress_for_fingerprint(
-        adapter, failure_fingerprint,
+        adapter, failure_fingerprint, **({"item_identity": item_identity} if item_identity else {}),
     )
+    if item_identity is not None:
+        if exact_progress is None:
+            raise DailyError("source repair target is not the active fingerprint")
+        return exact_progress
     progress = service.convergence.active_progress(adapter)
     if progress is None:
         pending = service.convergence.pending_resume(adapter)
@@ -5669,6 +5674,7 @@ def main() -> int:
             service,
             args.source_adapter,
             args.failure_fingerprint,
+            args.source_identity,
         )
         ledger = RepairValidationLedger(
             args.mailbox_output_dir / "repair_validation.jsonl"
@@ -5693,6 +5699,8 @@ def main() -> int:
             repair_receipt=receipt,
             validation_ledger=ledger,
             slot=repair_slot,
+            item_identity=args.source_identity,
+            expected_progress=progress,
         )
         _print({
             "source_repair_validation": receipt.to_dict(),
@@ -5712,7 +5720,16 @@ def main() -> int:
                  if args.source_adapter == "xiaocao_wechat_live" else nullcontext())
         with owner:
             with service._source_locked(args.source_adapter):
-                pending = service.convergence.pending_resume(args.source_adapter)
+                pending = service.convergence.pending_resume(
+                    args.source_adapter,
+                    **({"item_identity": args.source_identity} if args.source_identity else {}),
+                )
+                if pending is None and args.source_identity:
+                    pending = service.convergence.pending_resume(
+                        args.source_adapter,
+                        narrow_resume_surface=f"{args.source_adapter}:source",
+                        failure_fingerprint=args.failure_fingerprint,
+                    )
                 if pending is None:
                     raise DailyError("source repair has no validated narrow resume")
                 progress, closure = pending

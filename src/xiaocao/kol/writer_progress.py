@@ -951,6 +951,11 @@ TARGETED_REPAIR_TESTS: dict[str, tuple[str, ...]] = {
         "-k",
         (
             "source_cli_narrow_runner_supports_xiaocao_wechat_live or "
+            "shared_fingerprint_closes_and_resumes_only_exact_source or "
+            "same_surface_distinct_items_fail_closed or "
+            "exact_xiaocao_no_update_requires_completed_original or "
+            "legacy_surface_selector_ignores_newer_unrelated_closure or "
+            "exact_xiaocao_handoff_effect_count_tracks_receipt or "
             "native_input_timeout or "
             "native_input_reads_long_utf8_reply_without_truncation or "
             "xiaoetong_recorded_video_source_identity_is_stable or "
@@ -2835,6 +2840,20 @@ def normalize_source_result(
     summary = _progress_claim_summary(outcome)
     source_identity = f"{adapter_name}:source"
     if status == "no_update":
+        if adapter_name == "xiaocao_wechat_live" and outcome.get("handoff_dispatched") is True:
+            if (outcome.get("terminal_status") != "completed"
+                or outcome.get("mailbox_outcome") not in {"created", "already_present"}
+                or re.fullmatch(r"[0-9a-f]{64}", str(outcome.get("handoff_id") or "")) is None
+                or re.fullmatch(r"[0-9a-f]{64}", str(outcome.get("mailbox_content_sha256") or "")) is None):
+                raise ProgressContractError("Xiaocao handoff result lacks exact receipt")
+            return WriterProgress.terminal(
+                item_identity=str(outcome.get("identity") or ""), stage="source_run",
+                content_terminal="completed", gray_report_terminal="not_created",
+                reminder_terminal="not_created", book_terminal="not_created",
+                knowledge_terminal="not_created", ack_status="not_applicable",
+                new_external_effect_count=int(outcome["mailbox_outcome"] == "created"),
+                claim_receipt_summary={"claim_count": 1, "receipt_count": 1, "uncertain_effect_count": 0},
+            )
         return WriterProgress.terminal(
             item_identity=source_identity,
             stage="source_run",
@@ -3186,7 +3205,7 @@ class ConvergenceLedger:
     def _latest_repair_lifecycle_by_target(
         rows: list[dict[str, Any]],
     ) -> tuple[
-        dict[str, tuple[tuple[str, str], dict[str, Any]]],
+        dict[tuple[str, tuple[str, str]], dict[str, Any]],
         dict[tuple[str, str], tuple[int, dict[str, Any]]],
     ]:
         """Bind repair lifecycle events to their exact narrow resume target.
@@ -3197,9 +3216,7 @@ class ConvergenceLedger:
         the same target must not become active again.
         """
 
-        observation_by_fingerprint: dict[
-            str, tuple[tuple[str, str], dict[str, Any]]
-        ] = {}
+        observations: dict[tuple[str, tuple[str, str]], dict[str, Any]] = {}
         latest_by_target: dict[
             tuple[str, str], tuple[int, dict[str, Any]]
         ] = {}
@@ -3218,11 +3235,40 @@ class ConvergenceLedger:
                     str(progress.failure["adapter"]),
                     str(progress.details["narrow_resume_surface"]),
                 )
-                observation_by_fingerprint[fingerprint] = (target, row)
-            binding = observation_by_fingerprint.get(fingerprint)
-            if binding is not None:
-                latest_by_target[binding[0]] = (index, row)
-        return observation_by_fingerprint, latest_by_target
+                if any(previous_target == target and
+                    observation["progress"]["item_identity"] != progress.item_identity
+                    for (_digest, previous_target), observation in observations.items()):
+                    raise ProgressContractError("repair surface has multiple original targets")
+                observations[(fingerprint, target)] = row
+                latest_by_target[target] = (index, row)
+                continue
+            candidates = [
+                (target, observation)
+                for (digest, target), observation in observations.items()
+                if digest == fingerprint
+            ]
+            surface = row.get("narrow_resume_surface")
+            if surface:
+                candidates = [(target, observation) for target, observation in candidates
+                              if target[1] == surface]
+            elif len(candidates) > 1:
+                receipt = row.get("repair_receipt") or {}
+                candidates = [
+                    (target, observation) for target, observation in candidates
+                    if receipt.get("message_id") == hashlib.sha256(
+                        ("kol-source-repair\n" + target[0] + "\n" +
+                         str(observation["progress"]["item_identity"])).encode("utf-8")
+                    ).hexdigest()
+                    and receipt.get("content_sha256") == observation["progress"]["affected_set_digest"]
+                ]
+            if len(candidates) == 1:
+                target = candidates[0][0]
+                current = latest_by_target.get(target)
+                if current is not None and current[1].get("failure_fingerprint") == fingerprint:
+                    latest_by_target[target] = (index, row)
+            elif candidates or any(digest == fingerprint for digest, _ in observations):
+                raise ProgressContractError("repair lifecycle target is ambiguous")
+        return observations, latest_by_target
 
     def active_progress(self, adapter: str) -> WriterProgress | None:
         """Recover the latest unclosed repair owned by one adapter."""
@@ -3256,7 +3302,7 @@ class ConvergenceLedger:
         return None
 
     def progress_for_fingerprint(
-        self, adapter: str, fingerprint: str,
+        self, adapter: str, fingerprint: str, *, item_identity: str | None = None,
     ) -> WriterProgress | None:
         """Read one current item repair without replacing another item's state."""
         rows = self.events()
@@ -3265,14 +3311,19 @@ class ConvergenceLedger:
             for row in rows
             if row.get("event") == "failure_observed"
             and row.get("failure_fingerprint") == fingerprint
+            and (item_identity is None or row["progress"]["item_identity"] == item_identity)
         }
         if len(targets) > 1:
             raise ProgressContractError("repair fingerprint has multiple original targets")
         observations, latest = self._latest_repair_lifecycle_by_target(rows)
-        binding = observations.get(fingerprint)
-        if binding is None:
+        bindings = [(target, row) for (digest, target), row in observations.items()
+                    if digest == fingerprint and target[0] == adapter
+                    and (item_identity is None or row["progress"]["item_identity"] == item_identity)]
+        if not bindings:
             return None
-        target, observation = binding
+        if len(bindings) != 1:
+            raise ProgressContractError("repair fingerprint has multiple original targets")
+        target, observation = bindings[0]
         current = latest[target][1]
         if (target[0] != adapter
             or current.get("failure_fingerprint") != fingerprint
@@ -3283,6 +3334,9 @@ class ConvergenceLedger:
     def pending_resume(
         self,
         adapter: str,
+        *, item_identity: str | None = None,
+        narrow_resume_surface: str | None = None,
+        failure_fingerprint: str | None = None,
     ) -> tuple[WriterProgress, dict[str, Any]] | None:
         """Return a closed repair whose one narrow continuation is still due."""
 
@@ -3298,13 +3352,18 @@ class ConvergenceLedger:
         ):
             if target_adapter != adapter_name:
                 continue
+            if narrow_resume_surface is not None and _surface != narrow_resume_surface:
+                continue
             if closure.get("event") != "repair_closed":
                 continue
             fingerprint = str(closure.get("failure_fingerprint") or "")
-            binding = observation_by_fingerprint.get(fingerprint)
-            if binding is None:
+            if failure_fingerprint is not None and fingerprint != failure_fingerprint:
+                continue
+            observation = observation_by_fingerprint.get((fingerprint, (target_adapter, _surface)))
+            if observation is None:
                 raise ProgressContractError("repair closure lost its observation")
-            _target, observation = binding
+            if item_identity is not None and observation["progress"]["item_identity"] != item_identity:
+                continue
             failure = observation.get("failure")
             if (
                 not isinstance(failure, Mapping)
@@ -3320,6 +3379,8 @@ class ConvergenceLedger:
         *,
         following: WriterProgress,
         slot: str,
+        prior: WriterProgress | None = None,
+        outcome: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Consume one matching closure through its declared narrow surface."""
 
@@ -3329,11 +3390,26 @@ class ConvergenceLedger:
         )
         _timezone_aware(slot, field_name="slot")
         with self._locked():
-            rows = [
+            all_rows = self.events()
+            observations, latest = self._latest_repair_lifecycle_by_target(all_rows)
+            if prior is not None:
+                target = (str(prior.failure["adapter"]), str(prior.details["narrow_resume_surface"]))
+                bound = observations.get((digest, target))
+                if bound is None or WriterProgress.from_dict(bound["progress"]) != prior:
+                    raise ProgressContractError("repair resume target changed")
+                current = latest.get(target)
+                if current is None or current[1].get("event") != "repair_closed" or current[1].get("failure_fingerprint") != digest:
+                    raise ProgressContractError("repair has no pending narrow resume")
+                rows = [bound, current[1]]
+            else:
+                targets = {target for (fingerprint, target) in observations if fingerprint == digest}
+                if len(targets) > 1:
+                    raise ProgressContractError("repair fingerprint has multiple original targets")
+                rows = [
                 row
-                for row in self.events()
+                for row in all_rows
                 if row.get("failure_fingerprint") == digest
-            ]
+                ]
             if not rows or rows[-1].get("event") != "repair_closed":
                 raise ProgressContractError("repair has no pending narrow resume")
             closure = rows[-1]
@@ -3342,6 +3418,21 @@ class ConvergenceLedger:
                 if row.get("event") == "failure_observed"
             )
             prior = WriterProgress.from_dict(observation["progress"])
+            source_no_update = (following.status == "terminal"
+                and following.item_identity == f"{prior.failure['adapter']}:source"
+                and following.details.get("content_terminal") == "no_update"
+                and following.details.get("new_external_effect_count") == 0)
+            if source_no_update and prior.failure["adapter"] == "xiaocao_wechat_live" and prior.details["narrow_resume_surface"] != "xiaocao_wechat_live:source":
+                source_no_update = (isinstance(outcome, Mapping)
+                    and outcome.get("identity") == prior.item_identity
+                    and outcome.get("terminal_status") == "completed"
+                    and (outcome.get("already_completed") is True
+                         or (outcome.get("handoff_dispatched") is True
+                             and re.fullmatch(r"[0-9a-f]{64}", str(outcome.get("handoff_id") or "")) is not None
+                             and re.fullmatch(r"[0-9a-f]{64}", str(outcome.get("mailbox_content_sha256") or "")) is not None)))
+            if (prior.details["narrow_resume_surface"] != f"{prior.failure['adapter']}:source"
+                and following.item_identity != prior.item_identity and not source_no_update):
+                raise ProgressContractError("repair resume result changed original target")
             receipt = closure["repair_receipt"]
             prior.validate_transition_to(
                 following,
@@ -3387,6 +3478,8 @@ class ConvergenceLedger:
         repair_receipt: RepairValidationReceipt | Mapping[str, Any],
         validation_ledger: RepairValidationLedger,
         slot: str,
+        item_identity: str | None = None,
+        expected_progress: WriterProgress | None = None,
     ) -> dict[str, Any]:
         digest = _sha256(
             failure_fingerprint,
@@ -3411,10 +3504,20 @@ class ConvergenceLedger:
                 for row in self.events()
                 if row.get("event") == "failure_observed"
                 and row.get("failure_fingerprint") == digest
+                and (item_identity is None or row["progress"]["item_identity"] == item_identity)
             ]
             if not observations:
                 raise ProgressContractError("repair closure has no matching failure")
+            if item_identity is None and len({row["progress"]["item_identity"] for row in observations}) > 1:
+                raise ProgressContractError("repair fingerprint has multiple original targets")
             open_progress = WriterProgress.from_dict(observations[-1]["progress"])
+            if ((item_identity is not None and expected_progress is None)
+                or (expected_progress is not None and open_progress != expected_progress)):
+                raise ProgressContractError("validated repair target changed before closure")
+            if item_identity is not None:
+                subject = hashlib.sha256(("kol-source-repair\n" + str(open_progress.failure["adapter"]) + "\n" + item_identity).encode("utf-8")).hexdigest()
+                if receipt.message_id != subject or receipt.content_sha256 != open_progress.details["affected_set_digest"]:
+                    raise ProgressContractError("repair receipt does not match original target")
             expected_profile = str(
                 open_progress.details["targeted_test_profile"]
             )
@@ -3540,11 +3643,18 @@ class ConvergenceLedger:
                 raise ProgressContractError(
                     "repair receipt is not present in the validation ledger"
                 )
-            latest_matching = [
-                row
-                for row in self.events()
-                if row.get("failure_fingerprint") == digest
-            ][-1]
+            if item_identity is not None:
+                _, latest = self._latest_repair_lifecycle_by_target(self.events())
+                target = (str(open_progress.failure["adapter"]), str(open_progress.details["narrow_resume_surface"]))
+                latest_matching = latest[target][1]
+                if latest_matching.get("failure_fingerprint") != digest:
+                    raise ProgressContractError("repair target has a newer failure")
+            else:
+                latest_matching = [row for row in self.events() if row.get("failure_fingerprint") == digest][-1]
+                _, latest = self._latest_repair_lifecycle_by_target(self.events())
+                target = (str(open_progress.failure["adapter"]), str(open_progress.details["narrow_resume_surface"]))
+                if latest[target][1].get("failure_fingerprint") != digest:
+                    raise ProgressContractError("repair target has a newer failure")
             if latest_matching.get("event") == "repair_closed":
                 if (
                     latest_matching.get("repair_receipt")
@@ -3559,6 +3669,7 @@ class ConvergenceLedger:
                     "closed_at": self._now(),
                     "slot": slot,
                     "failure_fingerprint": digest,
+                    "narrow_resume_surface": open_progress.details["narrow_resume_surface"],
                     "repair_receipt": receipt.to_dict(),
                 }
             )
@@ -3599,6 +3710,40 @@ class ConvergenceLedger:
                 break
             consecutive_slots += 1
         closed = latest.get("event") in {"repair_closed", "repair_resumed"}
+        targets = {
+            (str(row["progress"]["failure"]["adapter"]),
+             str(row["progress"]["narrow_resume_surface"]))
+            for row in observations if isinstance(row.get("progress"), Mapping)
+            and isinstance(row["progress"].get("failure"), Mapping)
+            and row["progress"]["failure"].get("adapter")
+            and row["progress"].get("narrow_resume_surface")
+        }
+        surface_identities: dict[tuple[str, str], set[str]] = {}
+        for row in self.events():
+            if row.get("event") != "failure_observed":
+                continue
+            progress = row.get("progress")
+            if not isinstance(progress, Mapping) or not isinstance(progress.get("failure"), Mapping):
+                continue
+            target = (str(progress["failure"].get("adapter") or ""), str(progress.get("narrow_resume_surface") or ""))
+            if all(target) and progress.get("item_identity"):
+                surface_identities.setdefault(target, set()).add(str(progress["item_identity"]))
+        if any(len(surface_identities.get(target, set())) > 1 for target in targets):
+            closed = False
+        elif targets and any(not isinstance(row.get("progress"), Mapping)
+                           or not isinstance(row["progress"].get("failure"), Mapping)
+                           or not row["progress"]["failure"].get("adapter")
+                           or not row["progress"].get("narrow_resume_surface")
+                           for row in observations):
+            closed = False
+        elif len(targets) > 1:
+            _, projected = self._latest_repair_lifecycle_by_target(self.events())
+            closed = not any(
+                target in projected
+                and projected[target][1].get("event") == "failure_observed"
+                and projected[target][1].get("failure_fingerprint") == digest
+                for target in targets
+            )
         latest_closure = next(
             (
                 row
@@ -4190,6 +4335,69 @@ def _acceptance_fingerprint_report(
             elif event == "repair_resumed" and closed_once:
                 latest_event = event
                 latest_owner = "none"
+        incomplete_target_evidence = any(
+            row.get("event") == "failure_observed" and not (
+                isinstance(row.get("progress"), Mapping)
+                and isinstance(row["progress"].get("failure"), Mapping)
+                and row["progress"]["failure"].get("adapter")
+                and row["progress"].get("narrow_resume_surface")
+                and row["progress"].get("item_identity")
+            ) for row in rows
+        )
+        original_targets = {
+            (str(row["progress"]["failure"]["adapter"]),
+             str(row["progress"]["narrow_resume_surface"]))
+            for row in rows if row.get("event") == "failure_observed"
+            and isinstance(row.get("progress"), Mapping)
+            and isinstance(row["progress"].get("failure"), Mapping)
+            and row["progress"]["failure"].get("adapter")
+            and row["progress"].get("narrow_resume_surface")
+            and row["progress"].get("item_identity")
+        }
+        surface_identities: dict[tuple[str, str], set[str]] = {}
+        for row in convergence_rows:
+            progress = row.get("progress")
+            if row.get("event") != "failure_observed" or not isinstance(progress, Mapping) or not isinstance(progress.get("failure"), Mapping):
+                continue
+            target = (str(progress["failure"].get("adapter") or ""), str(progress.get("narrow_resume_surface") or ""))
+            if all(target) and progress.get("item_identity"):
+                surface_identities.setdefault(target, set()).add(str(progress["item_identity"]))
+        if any(len(surface_identities.get(target, set())) > 1 for target in original_targets):
+            closed_once = False
+            latest_event = "failure_observed"
+            latest_owner = "agent"
+        elif incomplete_target_evidence and original_targets:
+            closed_once = False
+            latest_event = "failure_observed"
+            latest_owner = "agent"
+        elif len(original_targets) > 1:
+            # A matching failure type on another original is not a recurrence
+            # of a closed original, and cannot close that original either.
+            recurrence_rows = [entry for entry in recurrence_rows if entry[0] != fingerprint]
+            closed_targets: set[tuple[str, str]] = set()
+            try:
+                for index, row in enumerate(rows):
+                    _, projected = ConvergenceLedger._latest_repair_lifecycle_by_target(list(rows[:index + 1]))
+                    changed = [target for target, (at, _) in projected.items() if at == index]
+                    if len(changed) != 1:
+                        continue
+                    target = changed[0]
+                    if row.get("event") == "failure_observed" and target in closed_targets:
+                        stamp = _acceptance_event_timestamp(row)
+                        if stamp is None or start is None or stamp >= start:
+                            recurrence_rows.append((fingerprint, row))
+                    elif row.get("event") == "repair_closed":
+                        closed_targets.add(target)
+                _, projected = ConvergenceLedger._latest_repair_lifecycle_by_target(list(rows))
+                open_targets = [value[1] for target, value in projected.items()
+                                if target in original_targets and value[1].get("event") == "failure_observed"]
+                closed_once = not open_targets and len(projected) >= len(original_targets)
+                latest_event = "failure_observed" if open_targets else "repair_closed"
+                latest_owner = str(open_targets[-1].get("ownership") or "agent") if open_targets else "none"
+            except ProgressContractError:
+                closed_once = False
+                latest_event = "failure_observed"
+                latest_owner = "agent"
         if closed_once and fingerprint not in closure_receipt_missing:
             closed_fingerprints.add(fingerprint)
         if (

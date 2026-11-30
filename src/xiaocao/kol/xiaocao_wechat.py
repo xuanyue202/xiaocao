@@ -1761,6 +1761,7 @@ class XiaocaoWechatLiveSubscription:
                     "status": "no_update",
                     "handoff_dispatched": False,
                     "already_completed": True,
+                    "terminal_status": "completed",
                     "identity": current["identity"],
                     "capture_job_id": current["capture_job_id"],
                 }
@@ -1815,8 +1816,12 @@ class XiaocaoWechatLiveSubscription:
         return {
             "status": "no_update",
             "handoff_dispatched": True,
+            "terminal_status": "completed",
             "identity": completed["identity"],
             "capture_job_id": completed["capture_job_id"],
+            "handoff_id": completed["handoff_id"],
+            "mailbox_content_sha256": completed["mailbox_content_sha256"],
+            "mailbox_outcome": str(response["mailbox_outcome"]),
         }
 
     def dispatch_published_handoff(self) -> dict[str, Any]:
@@ -1909,6 +1914,7 @@ class XiaocaoWechatLiveSubscription:
                 "status": "no_update",
                 "handoff_dispatched": False,
                 "already_completed": True,
+                "terminal_status": "completed",
                 "identity": identity,
                 "capture_job_id": capture_job_id,
             }
@@ -2732,6 +2738,7 @@ class XiaocaoWechatLiveSubscription:
                 return {
                     "status": "no_update",
                     "identity": item["identity"],
+                    "terminal_status": item["status"],
                     "already_completed": item.get("status") not in {"unsupported_application", "unsupported_resource", "expired"},
                     "unsupported_resource": item.get("status") == "unsupported_resource",
                     "unsupported_application": item.get("status") == "unsupported_application",

@@ -1107,6 +1107,10 @@ def test_source_repair_resume_follows_bound_xiaocao_cloud_handoff(monkeypatch):
                 "handoff_dispatched": True,
                 "identity": identity,
                 "capture_job_id": capture_job_id,
+                "terminal_status": "completed",
+                "handoff_id": "b" * 64,
+                "mailbox_content_sha256": "f" * 64,
+                "mailbox_outcome": "created",
             }
         ),
     )

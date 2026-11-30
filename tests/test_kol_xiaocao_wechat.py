@@ -2412,6 +2412,10 @@ def test_pending_cloud_handoff_resumes_exact_job_after_stale_playback_state(
     assert second == {
         "status": "no_update",
         "handoff_dispatched": True,
+        "terminal_status": "completed",
+        "handoff_id": "b" * 64,
+        "mailbox_content_sha256": "f" * 64,
+        "mailbox_outcome": "created",
         "identity": first["waiting_items"][0]["identity"],
         "capture_job_id": "kol-capture-current",
     }
@@ -2551,6 +2555,10 @@ def test_published_handoff_recovery_is_read_only_until_remote_dispatch(tmp_path,
     assert result == {
         "status": "no_update",
         "handoff_dispatched": True,
+        "terminal_status": "completed",
+        "handoff_id": "b" * 64,
+        "mailbox_content_sha256": "f" * 64,
+        "mailbox_outcome": "already_present",
         "identity": parsed["identity"],
         "capture_job_id": "kol-capture-current",
     }
@@ -2644,6 +2652,7 @@ def test_exact_item_resume_accepts_a_unique_source_identity(tmp_path):
     assert result == {
         "status": "no_update",
         "identity": manifest_identity,
+        "terminal_status": "completed",
         "already_completed": True,
         "unsupported_resource": False,
         "unsupported_application": False,
