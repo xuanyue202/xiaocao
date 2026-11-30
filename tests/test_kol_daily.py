@@ -10076,17 +10076,19 @@ def test_scheduled_catalogue_queue_preserves_other_repairs_and_drains_exact_item
             "mailbox_content_sha256": "e" * 64,
         }
 
+    def inspect():
+        calls.append("inspect")
+        return {"status": "scanned", "catalogue_pending": identities, "catalogue_held": []}
+
     runtime = SimpleNamespace(
         args=SimpleNamespace(xiaocao_wechat_output_dir=root),
-        xiaocao_catalogue_pending=lambda: {
-            "status": "scanned", "catalogue_pending": identities, "catalogue_held": [],
-            "catalogue_unresolved_count": 0,
-        },
+        xiaocao_catalogue_bound=lambda: identities[:1],
+        xiaocao_catalogue_pending=inspect,
         xiaocao_wechat_narrow_resume=run,
     )
     outcome = kol_daily_script._capture_catalogue_queue(runtime, coordinator, slot="2026-11-30T11:00:00+08:00")
     assert outcome["status"] == "completed"
-    assert calls == identities
+    assert calls == [identities[0], "inspect", *identities[1:]]
     assert coordinator.convergence.active_progress(source).item_identity == older.item_identity
     assert all(row["event"] == "catalogue_capture_progressed" for row in coordinator.events())
 

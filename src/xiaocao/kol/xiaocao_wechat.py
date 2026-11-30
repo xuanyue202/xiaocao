@@ -1373,8 +1373,7 @@ class XiaocaoWechatLiveSubscription:
         manifest = self._load()
         previous = set(manifest["items"])
         self._poll(manifest)
-        from .recorded_flow import recorded_mode, scan_catalogue
-        catalogue = scan_catalogue(self, manifest, check_session=False)
+        from .recorded_flow import recorded_mode
         expired = self.expire_stale_waits(manifest)
         recorded = recorded_mode(
             self.output_dir.parent / "native_share_bridge.json"
@@ -1390,7 +1389,6 @@ class XiaocaoWechatLiveSubscription:
             "status": "scanned",
             "scanned_at": self._now(),
             "discovered_count": len(set(manifest["items"]) - previous),
-            **({"catalogue": catalogue} if catalogue is not None else {}),
             "expired_count": len(expired),
             "pending_items": [
                 {key: item[key] for key in (
@@ -2708,6 +2706,21 @@ class XiaocaoWechatLiveSubscription:
             **fields,
         )
 
+    def bound_catalogue_captures(self) -> list[str]:
+        """Return accepted items that can continue independently of login."""
+        from .catalogue_source import validate_catalogue_item
+
+        manifest = self._load()
+        bound = []
+        for identity, item in manifest["items"].items():
+            if (item["status"] in _TERMINAL or item.get("human_playback_deferred")
+                or not item.get("capture_job_id") or not (item.get("activated") or item["status"] == "handoff_ready")):
+                continue
+            source = validate_catalogue_item(item, identity)
+            if source:
+                bound.append((source["source_event_date"], identity))
+        return [identity for _, identity in sorted(bound)]
+
     def pending_catalogue_captures(self) -> dict[str, Any]:
         """List exact eligible recordings after checking the normal course session."""
         from .recorded_flow import catalogue_replay_not_before, scan_catalogue
@@ -2902,7 +2915,8 @@ class XiaocaoWechatLiveSubscription:
         capture_reconciled = False
         resource_id = str(item.get("source_identity") or "").rsplit(":", 1)[-1]
         recorded_observation_pending = False
-        if recorded and item["status"] in {"capture_armed", "awaiting_playback"} and item.get("activated") is not True:
+        if (recorded and resource_id.startswith("l_")
+            and item["status"] in {"capture_armed", "awaiting_playback"} and item.get("activated") is not True):
             service = self.capture_driver._service(item["identity"])
             snapshot = service.capture_store.latest(item["capture_job_id"]) or {}
             recorded_observation_pending = bool(snapshot.get("recorded_parts"))

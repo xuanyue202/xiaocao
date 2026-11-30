@@ -2700,49 +2700,58 @@ def _capture_catalogue_queue(runtime: "DailyRuntime", coordinator: DailyCoordina
                 )
             return progress
 
+        results = []
+
+        def drain(identities):
+            for identity in identities:
+                active = coordinator.convergence.active_progress(source, item_identity=identity)
+                closure = coordinator.convergence.pending_resume(source, item_identity=identity)
+                if active is not None or closure is not None:
+                    repair = active if active is not None else closure[0]
+                    results.append({
+                        "status": "waiting", "identity": identity,
+                        "code": "same_item_repair_pending" if active is not None else "same_item_resume_pending",
+                        "writer_progress": repair.to_dict(),
+                    })
+                    continue
+                result = _classified_narrow_source(source, runtime.xiaocao_wechat_narrow_resume)(
+                    f"{source}:{identity}",
+                )
+                progress = notify_if_needed(result)
+                coordinator.record_catalogue_capture_progress(source, result, slot=slot)
+                if (progress.status == "wait_until" and (
+                    _cloud_handoff_binding(result) or _cloud_handoff_binding(result, stage="compressed_capture")
+                )):
+                    result = _classified_narrow_source(
+                        source, lambda _surface: _follow_cloud_handoff(runtime, result) or result,
+                    )(f"{source}:{identity}")
+                    notify_if_needed(result)
+                    coordinator.record_catalogue_capture_progress(source, result, slot=slot)
+                results.append(result)
+                if result.get("handoff_dispatched") or result.get("already_completed"):
+                    continue
+                waits = result.get("waiting_items") or []
+                if (len(waits) == 1 and waits[0].get("code") in {
+                    "replay_check_not_due", "recording_not_published", "catalogue_resource_already_owned",
+                }):
+                    continue
+                return False
+            return True
+
+        bound = runtime.xiaocao_catalogue_bound()
+        if not drain(bound):
+            return {"status": "waiting", "results": results}
+
         pending = _classified_narrow_source(
             source, lambda _surface: {**runtime.xiaocao_catalogue_pending(), "status": "no_update"},
         )(f"{source}:source")
         if "catalogue_pending" not in pending:
             notify_if_needed(pending)
             coordinator.record_catalogue_capture_progress(source, pending, slot=slot)
-            return pending
+            return {**pending, "results": results}
 
         coordinator.clear_catalogue_login_notice(source, slot=slot)
-        results = []
-        for identity in pending["catalogue_pending"]:
-            active = coordinator.convergence.active_progress(source, item_identity=identity)
-            closure = coordinator.convergence.pending_resume(source, item_identity=identity)
-            if active is not None or closure is not None:
-                repair = active if active is not None else closure[0]
-                results.append({
-                    "status": "waiting", "identity": identity,
-                    "code": "same_item_repair_pending" if active is not None else "same_item_resume_pending",
-                    "writer_progress": repair.to_dict(),
-                })
-                continue
-            result = _classified_narrow_source(source, runtime.xiaocao_wechat_narrow_resume)(
-                f"{source}:{identity}",
-            )
-            progress = notify_if_needed(result)
-            coordinator.record_catalogue_capture_progress(source, result, slot=slot)
-            if (progress.status == "wait_until" and (
-                _cloud_handoff_binding(result) or _cloud_handoff_binding(result, stage="compressed_capture")
-            )):
-                result = _classified_narrow_source(
-                    source, lambda _surface: _follow_cloud_handoff(runtime, result) or result,
-                )(f"{source}:{identity}")
-                notify_if_needed(result)
-                coordinator.record_catalogue_capture_progress(source, result, slot=slot)
-            results.append(result)
-            if result.get("handoff_dispatched") or result.get("already_completed"):
-                continue
-            waits = result.get("waiting_items") or []
-            if (len(waits) == 1 and waits[0].get("code") in {
-                "replay_check_not_due", "recording_not_published", "catalogue_resource_already_owned",
-            }):
-                continue
-            break
+        drain(identity for identity in pending["catalogue_pending"] if identity not in bound)
         return {
             "status": "waiting" if pending["catalogue_held"] or pending.get("catalogue_unresolved") or any(
                 not (item.get("handoff_dispatched") or item.get("already_completed")) for item in results
@@ -4769,6 +4778,9 @@ class DailyRuntime:
             human_entry_session_id=self._human_entry_session_id,
             playback_route=XIAOCAO_PLAYBACK_ROUTE_WECHAT_MINI_PROGRAM,
         )
+    def xiaocao_catalogue_bound(self) -> list[str]:
+        return self._xiaocao_subscription().bound_catalogue_captures()
+
     def xiaocao_catalogue_pending(self) -> dict[str, Any]:
         return self._xiaocao_subscription().pending_catalogue_captures()
 
