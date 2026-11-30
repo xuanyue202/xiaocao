@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from xiaocao.research import breakout_coverage, paper_reserve_coverage
+from xiaocao.research import breakout_coverage, paper_reserve_coverage, weekly_insights, weekly_mode_cash
 from xiaocao.research import guards
 from xiaocao.research import eod_feedback
 from xiaocao.research.paper_fill_evidence import WINDOW_BASES, classify_paper_fill as _fill_class
@@ -204,13 +204,81 @@ def _peer_source_paths(root: Path, as_of: dt.date):
                         yield response
 
 
+def _snapshot_bytes(relative: str, data: bytes, snapshot_dir: Path | None) -> dict:
+    item = dict(path=relative, sha256=_hash(data), size_bytes=len(data), status='captured',
+                record_count=None, first_date=None, last_date=None)
+    if relative.endswith(('.json', '.jsonl')):
+        try:
+            if Path(relative).parent == MORNING_CODES:
+                rows = json.loads(data)
+                if item['sha256'] != Path(relative).stem or not isinstance(rows, list):
+                    raise ValueError('invalid morning code list or response checksum')
+                codes = [(r.get('code') or r.get('stockCode') or r.get('stockId'))
+                         if isinstance(r, dict) else r for r in rows]
+                if (not all(isinstance(c, str) and re.fullmatch(r'[0-9]{6}\.(XSHG|XSHE|BJSE)', c) for c in codes)
+                        or len(set(codes)) != len(codes)):
+                    raise ValueError('invalid or duplicate morning security codes')
+                item['record_count'] = len(codes)
+            else:
+                rows = _rows(data, relative)
+                dates = sorted(d for row in rows if (d := _date(row.get('date') or row.get('day')
+                    or row.get('entry_date') or row.get('ts') or row.get('created_at'))))
+                item.update(record_count=len(rows), first_date=dates[0] if dates else None,
+                            last_date=dates[-1] if dates else None)
+        except (ValueError, UnicodeError) as exc:
+            item.update(status='invalid', error=str(exc))
+    if snapshot_dir is not None:
+        snapshot_dir.mkdir(parents=True, exist_ok=True)
+        blob = snapshot_dir / item['sha256']
+        try:
+            with blob.open('xb') as stream:
+                stream.write(data)
+        except FileExistsError:
+            if _hash(blob.read_bytes()) != item['sha256']:
+                raise ValueError(f'content-addressed snapshot corrupted: {blob}')
+        item['snapshot_path'] = str(blob.resolve())
+    return item
+
+
+def _referred_pilot_paths(root: Path, ledger: bytes, as_of: dt.date):
+    """Follow the actual APP evidence families named by earlier weekly referrals."""
+    ids = set()
+    for line in ledger.splitlines():
+        try:
+            row = json.loads(line)
+            day = dt.date.fromisoformat(row['date'])
+            state = row.get('strategy_insights') or {}
+            if day >= as_of or state.get('as_of') != day.isoformat() or state.get('authority') != 0:
+                continue
+            for key, item in state['items'].items():
+                if (weekly_insights.ID.fullmatch(key) and item.get('handoff')
+                        and dt.date.fromisoformat(item['referred_at']) <= day):
+                    ids.add(key)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue  # The insight inventory reports malformed/ambiguous history.
+    base = root / 'output/live/book_b_live_execution/strategy_pilots'
+    for key in sorted(ids):
+        folder = base / key
+        for path in (folder/'authorization.json', folder/'pause', *sorted((folder/'assignments').glob('*.json'))):
+            if path.is_file() and path.resolve() == root.resolve() / path.relative_to(root):
+                yield path
+
+
 def _capture(root: Path, snapshot_dir: Path | None, as_of: dt.date) -> tuple[dict, dict[str, bytes]]:
     files, contents, missing = [], {}, []
     paths_to_capture = list(paper_reserve_coverage.source_paths(root, as_of))
     paths_to_capture.extend(_peer_source_paths(root, as_of))
     patterns = PATTERNS
     if as_of >= dt.date(2026, 11, 30):
-        patterns += ('output/live/decision_journal.jsonl', 'output/live/alerts.jsonl')
+        patterns += ('output/live/decision_journal.jsonl', 'output/live/alerts.jsonl',
+                     'output/live/daily_reconstructed.jsonl')
+    if as_of.isoformat() >= weekly_insights.START:
+        patterns += ('output/research/ytd_cash_20261130/comparison/without_jiheng.json',
+                     'docs/research/2026-11-30-mode-cash.json')
+    if as_of.isoformat() >= '2027-01-29':
+        fixed = 'output/research/runs/mode-cash-forward-2027-01-29/'
+        patterns += (fixed + 'pair.json', *(fixed + cost + '/' + artifact for cost in ('normal', 'stress')
+                       for artifact in ('manifest.json', 'trades.jsonl', 'verdict.json')))
     for pattern in patterns:
         new_study = pattern == RISK_REVIEWS or pattern in RISK_SOURCE_PATTERNS
         if new_study and as_of < dt.date(2026, 11, 30):
@@ -227,6 +295,14 @@ def _capture(root: Path, snapshot_dir: Path | None, as_of: dt.date) -> tuple[dic
     # Saved comparison/run artifacts can name inputs beyond the conventional
     # filenames. Capture only local research originals, never another checkout.
     for path in list(paths_to_capture):
+        if (as_of.isoformat() >= weekly_insights.START and path == root / eod_feedback.WEEKLY_LEDGER
+                and path.resolve() == root.resolve() / eod_feedback.WEEKLY_LEDGER):
+            # Use these same ledger bytes in the frozen plan if another owner appends later.
+            ledger_raw = path.read_bytes()
+            relative = path.relative_to(root).as_posix()
+            contents[relative] = ledger_raw
+            files.append(_snapshot_bytes(relative, ledger_raw, snapshot_dir))
+            paths_to_capture.extend(_referred_pilot_paths(root, ledger_raw, as_of))
         if path.match(FORWARD_REVIEWS):
             try:
                 summary = json.loads(path.read_bytes())
@@ -285,39 +361,7 @@ def _capture(root: Path, snapshot_dir: Path | None, as_of: dt.date) -> tuple[dic
             continue
         data = path.read_bytes()
         contents[relative] = data
-        item = dict(path=relative, sha256=_hash(data), size_bytes=len(data), status='captured',
-                    record_count=None, first_date=None, last_date=None)
-        if relative.endswith(('.json', '.jsonl')):
-            try:
-                if Path(relative).parent == MORNING_CODES:
-                    rows = json.loads(data)
-                    if item['sha256'] != path.stem or not isinstance(rows, list):
-                        raise ValueError('invalid morning code list or response checksum')
-                    codes = [(r.get('code') or r.get('stockCode') or r.get('stockId'))
-                             if isinstance(r, dict) else r for r in rows]
-                    if (not all(isinstance(c, str) and re.fullmatch(r'[0-9]{6}\.(XSHG|XSHE|BJSE)', c) for c in codes)
-                            or len(set(codes)) != len(codes)):
-                        raise ValueError('invalid or duplicate morning security codes')
-                    item['record_count'] = len(codes)
-                else:
-                    rows = _rows(data, relative)
-                    dates = sorted(d for row in rows if (d := _date(row.get('date') or row.get('day')
-                        or row.get('entry_date') or row.get('ts') or row.get('created_at'))))
-                    item.update(record_count=len(rows), first_date=dates[0] if dates else None,
-                                last_date=dates[-1] if dates else None)
-            except (ValueError, UnicodeError) as exc:
-                item.update(status='invalid', error=str(exc))
-        if snapshot_dir is not None:
-            snapshot_dir.mkdir(parents=True, exist_ok=True)
-            blob = snapshot_dir / item['sha256']
-            try:
-                with blob.open('xb') as stream:
-                    stream.write(data)
-            except FileExistsError:
-                if _hash(blob.read_bytes()) != item['sha256']:
-                    raise ValueError(f'content-addressed snapshot corrupted: {blob}')
-            item['snapshot_path'] = str(blob.resolve())
-        files.append(item)
+        files.append(_snapshot_bytes(relative, data, snapshot_dir))
     manifest = dict(schema_version=1, eod_feedback_contract=1, files=files, missing_patterns=missing,
                     source_semantics='captured bytes; mtime is never an observation time')
     manifest['sha256'] = _hash(_canonical(manifest))
@@ -330,6 +374,10 @@ def verify_snapshots(report: dict) -> list[str]:
     unsigned = {key: value for key, value in manifest.items() if key != 'sha256'}
     if manifest.get('sha256') != _hash(_canonical(unsigned)):
         errors.append('input_manifest_checksum_mismatch')
+    if report.get('as_of', '') >= weekly_insights.START:
+        result = report.get('mode_cash_review')
+        if not isinstance(result, dict) or _hash(_canonical(result)) != manifest.get('mode_cash_review_sha256'):
+            errors.append('mode_cash_review_mismatch')
     saved_manifest = report.get('snapshot_manifest_path')
     if not saved_manifest or not Path(saved_manifest).is_file():
         errors.append('snapshot_manifest_missing')
@@ -785,9 +833,39 @@ def observe_pause_and_hold(contents: dict[str, bytes], as_of: dt.date) -> dict:
             "source": reports[last], "authority": 0}
 
 
-def build_weekly_evidence(root: Path, *, as_of: dt.date, snapshot_dir: Path | None = None) -> dict:
+def build_weekly_evidence(root: Path, *, as_of: dt.date, snapshot_dir: Path | None = None,
+                          prepare_mode_cash_runs: bool = False) -> dict:
     from xiaocao.research.shortline_comparison import observe_shortline_research
     manifest, contents = _capture(root, snapshot_dir, as_of)
+    reserve = paper_reserve_coverage.weekly(contents, as_of)
+    follow_up = {}
+    if as_of.isoformat() >= weekly_insights.START:
+        registration_path = 'docs/research/2026-11-30-mode-cash.json'
+        registration = _load(contents, registration_path)
+        trial = registration[0] if len(registration) == 1 else {}
+        registered_day = _date(trial.get('registered_at'))
+        follow_up['mode_cash_review'] = weekly_mode_cash.weekly(contents, as_of, reserve,
+                                                               registered_day=registered_day)
+        if prepare_mode_cash_runs and registered_day:
+            from xiaocao.research import mode_cash_guard_runs
+            try:
+                runs = mode_cash_guard_runs.prepare(root, as_of, follow_up['mode_cash_review'], trial)
+                for path, raw in runs.items():
+                    if path in contents and contents[path] != raw:
+                        raise ValueError(f"formal run changed during the weekly freeze: {path}")
+                for path, raw in runs.items():
+                    if path not in contents:
+                        manifest['files'].append(_snapshot_bytes(path, raw, snapshot_dir))
+                        contents[path] = raw
+                if runs:
+                    manifest['files'].sort(key=lambda item: item['path'])
+                    manifest['missing_patterns'] = [p for p in manifest['missing_patterns'] if p not in runs]
+            except (OSError, ValueError, KeyError) as exc:
+                follow_up['mode_cash_review']['guard_publication_gap'] = str(exc)
+        follow_up['strategy_insight_inventory'] = weekly_insights.inventory(contents, as_of.isoformat())
+        # Keep the source-derived balances immutable while the owner adds judgments to the plan.
+        manifest['mode_cash_review_sha256'] = _hash(_canonical(follow_up['mode_cash_review']))
+        manifest['sha256'] = _hash(_canonical({k: v for k, v in manifest.items() if k != 'sha256'}))
     manifest_path = None
     if snapshot_dir is not None:
         snapshot_dir.mkdir(parents=True, exist_ok=True)
@@ -869,7 +947,7 @@ def build_weekly_evidence(root: Path, *, as_of: dt.date, snapshot_dir: Path | No
         entry_cycle_review=observe_entry_cycle(contents, as_of),
         breakout_rank_coverage=breakout_coverage.weekly(contents, as_of, _forward_current),
         pause_and_hold_review=observe_pause_and_hold(contents, as_of),
-        paper_reserve_coverage=paper_reserve_coverage.weekly(contents, as_of),
+        paper_reserve_coverage=reserve, **follow_up,
         day_limit_pair=observe_day_pair(contents, as_of),
         shortline_research=observe_shortline_research(contents, as_of=as_of),
         app_b_forward=observe_app_b_forward(contents, as_of=as_of),
@@ -972,6 +1050,8 @@ def render_weekly_evidence(report: dict, *, include_exploration_proposals: bool 
     elif day_pair.get("status") in ("invalid", "registered"):
         lines.append(f"APP 同限价 DAY 影子状态 {day_pair['status']}，{day_pair.get('reason', '等待首次自然收盘')}。")
     lines.extend(paper_reserve_coverage.render(report.get("paper_reserve_coverage")))
+    if "mode_cash_review" in report:
+        lines.extend(weekly_mode_cash.render(report["mode_cash_review"]))
     lines.extend(breakout_coverage.render(report.get("breakout_rank_coverage")))
     risk_review = report.get("pause_and_hold_review", {})
     if risk_review.get("status") in ("captured", "gap"):

@@ -1,0 +1,18 @@
+{
+  "insight_id": "mode-cash",
+  "registered_at": "2026-11-30T09:05:12+08:00",
+  "protocol_id": "shortline-book-b-v1",
+  "hypothesis_id": "mode-cash-forward",
+  "oos_split": "2027-01-01",
+  "decision_date": "2027-01-29",
+  "max_drawdown_pct": 20.6,
+  "n_tried": 3,
+  "alpha": 0.05,
+  "min_days": 8,
+  "thesis": "Withhold only the original Paper B purchase when a frozen prior executable mode return is nonpositive. Keep unscored original orders and unused capital.",
+  "control": "Original funded Paper B buys and exits, matched shares, cash constraints and both transaction cost models. Weak-market cash and half size are independent descriptive controls.",
+  "population": "All original funded buys, including reserves. At the fixed decision use completed, uniquely bound pre-decision original lots after the registration day. Carry open or missing exits separately and withhold a qualification where the funded path or covered population is unresolved.",
+  "risk": "At both costs the variant must satisfy the registered drawdown ceiling and must not deepen the control drawdown. The ceiling is the prior Paper stressed drawdown rounded to two decimals.",
+  "decision": "Review progress every Friday. The first fixed test uses the December and January periods through January 29, with positive net advantage in both periods and after restoring the best contributing date. A weak result or sparse sample remains a recorded outcome. Any later confirmatory test needs a new prospective non-overlapping registration.",
+  "authority": "Research only. A passing result is reviewed for a capped APP simulation pilot under the applicable operating contract. Existing risk controls and execution ownership apply."
+}

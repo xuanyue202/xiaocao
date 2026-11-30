@@ -102,6 +102,65 @@ def test_empty_inputs_are_unknown_and_do_not_create_zero_returns(tmp_path):
     assert report['paper_fill_audit']['windows']['1w']['fallback_proportion'] is None
 
 
+def test_first_insight_review_binds_prior_decisions_and_market_data(tmp_path):
+    ledger = 'output/live/flywheel_change_ledger.jsonl'
+    market = 'output/live/daily_reconstructed.jsonl'
+    write(tmp_path, ledger, [dict(date='2026-11-27', mode='PROPOSAL_ONLY')], jsonl=True)
+    write(tmp_path, market, [dict(code='000852.XSHG', date='20261127', close=5982.83)], jsonl=True)
+    report = build_weekly_evidence(tmp_path, as_of=dt.date(2026, 12, 4), snapshot_dir=tmp_path/'freeze')
+    files = {row['path']: row for row in report['input_manifest']['files']}
+    assert all(Path(files[p]['snapshot_path']).read_bytes() == (tmp_path/p).read_bytes() for p in (ledger, market))
+    assert 'mode-cash' in report['strategy_insight_inventory']['open']
+    assert report['mode_cash_review']['status'] == 'evidence_gap'
+    assert not verify_snapshots(report)
+    report['mode_cash_review']['status'] = 'observed'
+    assert 'mode_cash_review_mismatch' in verify_snapshots(report)
+
+
+def test_weekly_owner_freezes_new_formal_receipts_in_its_original_plan(tmp_path, monkeypatch):
+    from xiaocao.research import mode_cash_guard_runs
+    root = Path(__file__).resolve().parents[1]
+    registration = Path('docs/research/2026-11-30-mode-cash.json')
+    (tmp_path/registration).parent.mkdir(parents=True)
+    (tmp_path/registration).write_bytes((root/registration).read_bytes())
+    pair = 'output/research/runs/mode-cash-forward-2027-01-29/pair.json'
+    raw = b'{"date":"2027-01-29","test":"receipt from guard producer"}'
+    calls = []
+    def prepare(project, as_of, workpaper, trial):
+        calls.append((project, as_of.isoformat(), workpaper['as_of'], trial['decision_date']))
+        return {pair: raw}
+
+    monkeypatch.setattr(mode_cash_guard_runs, 'prepare', prepare)
+    date = dt.date(2027, 1, 29)
+    build_weekly_evidence(tmp_path, as_of=date)
+    assert not calls
+    report = build_weekly_evidence(tmp_path, as_of=date, snapshot_dir=tmp_path/'freeze', prepare_mode_cash_runs=True)
+    assert calls == [(tmp_path, '2027-01-29', '2027-01-29', '2027-01-29')]
+    entry = next(r for r in report['input_manifest']['files'] if r['path'] == pair)
+    assert Path(entry['snapshot_path']).read_bytes() == raw
+    assert pair not in report['input_manifest']['missing_patterns'] and not verify_snapshots(report)
+
+
+def test_weekly_captures_referred_app_simulation_owner_and_its_pause(tmp_path):
+    day = '2026-12-04'
+    decision = dict(thesis='观察原单', disposition='refer_app_review', referred_at=day,
+                    handoff=dict(app_owner='native Book B', max_assignments=2))
+    write(tmp_path, 'output/live/flywheel_change_ledger.jsonl', [
+        dict(date=day, strategy_insights=dict(authority=0, as_of=day, items={'example': decision})),
+        dict(date='2026-12-18', strategy_insights=dict(authority=0, as_of='2026-12-18',
+                                                      items={'future': decision})),
+    ], jsonl=True)
+    base = 'output/live/book_b_live_execution/strategy_pilots/'
+    for key in ('example', 'future', 'unrelated'):
+        write(tmp_path, base+key+'/authorization.json', dict(date=day))
+        write(tmp_path, base+key+'/assignments/001.json', dict(day='2026-12-08'))
+        (tmp_path/(base+key+'/pause')).write_text('暂停新增分配')
+    report = build_weekly_evidence(tmp_path, as_of=dt.date(2026, 12, 11), snapshot_dir=tmp_path/'freeze')
+    files = {row['path']: row for row in report['input_manifest']['files'] if row['path'].startswith(base)}
+    assert set(files) == {base+'example/'+p for p in ('authorization.json','assignments/001.json','pause')}
+    assert Path(files[base+'example/pause']['snapshot_path']).read_text() == '暂停新增分配'
+
+
 def test_snapshot_replays_source_after_original_changes_and_detects_tampering(tmp_path):
     comparison(tmp_path)
     snapshot = tmp_path / 'audit'

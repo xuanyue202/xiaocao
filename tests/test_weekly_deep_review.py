@@ -37,6 +37,56 @@ def _fake_flywheel():
     }
 
 
+def test_two_fridays_carry_strategy_findings_through_the_report_and_ledger(tmp_path, monkeypatch):
+    _patch_paths(monkeypatch, tmp_path)
+    wdr.WEEKLY_DIR.mkdir(parents=True)
+    wdr.CHANGE_LEDGER.write_text('{"date":"2026-11-27","mode":"PROPOSAL_ONLY"}\n')
+    protocol = Path("docs/research/2026-11-30-mode-cash.json")
+    (tmp_path/protocol).parent.mkdir(parents=True)
+    (tmp_path/protocol).write_bytes((ROOT/protocol).read_bytes())
+    registry = Path("reference/experience/research_protocols.yaml")
+    (tmp_path/registry).parent.mkdir(parents=True)
+    (tmp_path/registry).write_bytes((ROOT/registry).read_bytes())
+    monkeypatch.setattr(wdr, '_git_status', lambda: [])
+    # Exercise the weekly finalizer without requiring unrelated studies' owner decisions.
+    monkeypatch.setattr(wdr.strategy_followup, 'weekly_state', lambda plan: None)
+    monkeypatch.setattr(wdr.weekly_evidence, 'day_pair_follow_up', lambda plan: None)
+    monkeypatch.setattr(wdr.eod_feedback, 'weekly_response_state', lambda plan: None)
+    source = wdr.WEEKLY_DIR / 'decision_journal.jsonl'
+    for friday in ('2026-12-04', '2026-12-11'):
+        day = dt.date.fromisoformat(friday)
+        source.write_text(json.dumps(dict(date=friday, reason='selection coverage gap')) + '\n')
+        evidence = wdr.weekly_evidence.build_weekly_evidence(tmp_path, as_of=day, snapshot_dir=tmp_path/friday)
+        inventory = evidence['strategy_insight_inventory']
+        frozen = next(r for r in evidence['input_manifest']['files'] if r['path'].endswith('decision_journal.jsonl'))
+        refs = [dict(path=frozen['path'], sha256=frozen['sha256'], locator='line:1')]
+        answers = {}
+        for key, old in inventory['open'].items():
+            answers[key] = dict(thesis=old['thesis'], rival='候选覆盖改变了结果', falsifier='补齐名单后仍有差距',
+                                milestone='下一份完整可成交候选单', owner='Paper 研究', reason='缺原始候选覆盖',
+                                disposition='repair_evidence', next_review=(day+dt.timedelta(days=7)).isoformat(),
+                                evidence=refs)
+        new = []
+        if friday == '2026-12-04':
+            new.append('coverage-delay')
+            answers['coverage-delay'] = dict(answers['mode-cash'], thesis='候选采集过迟使可成交标的减少',
+                                             disposition='propose_protocol_review', protocol_work='核对到达时刻与可成交报价')
+        else:
+            assert inventory['open']['coverage-delay']['first_seen'] == '2026-12-04'
+        plan = dict(date=friday, data_evidence_review=evidence,
+                    strategy_insight_responses=dict(input_manifest_sha256=evidence['input_manifest']['sha256'],
+                    discovery=dict(reason='检查候选遗漏对收益的影响', new_ids=new, evidence=refs), items=answers))
+        path = tmp_path / 'plan.json'
+        path.write_text(json.dumps(plan))
+        result = wdr.finalize_plan(plan_path=path, mode=wdr.MODE_PROPOSAL, validation=[], allow_commit=False)
+        assert '候选采集过迟' in (tmp_path/result['report']).read_text()
+        state = json.loads(wdr.CHANGE_LEDGER.read_text().splitlines()[-1])['strategy_insights']
+        assert state['items']['coverage-delay']['first_seen'] == '2026-12-04'
+        ticket = state['items']['coverage-delay']['work_items']['propose_protocol_review']
+        assert '2026-12-04' in ticket and '核对到达时刻' in (tmp_path/ticket).read_text()
+        assert result['issues'] == ([ticket] if new else [])
+
+
 @pytest.mark.parametrize("sidecar", [".wait.json", ".orders.json"])
 def test_execution_watch_separates_wait_contract_from_terminal_receipt(tmp_path, sidecar):
     archive = tmp_path / "output/live/book_b_live_execution/runs/intraday/archive"

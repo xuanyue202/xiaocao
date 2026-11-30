@@ -45,6 +45,65 @@ fields; missing newer originals remain evidence_gap, not closed by older verifie
 records. Use EOD_WEEKLY_FEEDBACK causal/next-window and multidiscipline standards.
 Existing finalizer enforces coverage/hash/state, not causal truth or new authority.
 
+Starting 2026-12-04, read `data_evidence_review.strategy_insight_inventory`.
+Bind `strategy_insight_responses.input_manifest_sha256` to this week's input
+manifest. In `discovery` explain the largest unexplained gain, loss or missed
+executable opportunity. Trace the first decision that changed shares, price
+or holding time using what was then known. Compare a rival explanation such
+as market exposure, selection, a nonfill or an exceptional winner. Record
+the reason, evidence and `new_ids`, using an empty list if the evidence adds
+no new testable claim. Reuse an open ID for the same thesis and copy its
+original wording. Respond in `items` to every open ID and every new one with
+`thesis`, `rival`, `falsifier`, `disposition`, `reason`, `milestone`, `owner`,
+future `next_review` and evidence. Include a current-week observation or
+coverage gap in the discovery and each judgment. Cite frozen path, SHA256
+and JSON pointer, `$` for a JSON document or `line:N` for a specific line.
+
+For a new claim, define the observable, original population, matched control,
+costs, risk limit and falsifying outcome before its independent sample.
+Use `continue_paper`, `repair_evidence` or `retire` as evidence develops.
+For a new comparison that needs implementation, use `propose_protocol_review`
+and `protocol_work` to name the applicable §10 protocol, missing funded
+comparison and how its results will be independently verified. The finalizer
+creates a tracked local work item and retains its path across reviews.
+A changed hypothesis needs a new ID. Keep earlier outcomes and failed tests.
+
+Review `data_evidence_review.mode_cash_review` weekly against the frozen
+`docs/research/2026-11-30-mode-cash.json` registration. Cite the derived
+workpaper as path `@weekly/mode_cash_review`, SHA256 of this week's input
+manifest and locator `$`, `/status`, `/coverage` or `/reasons`. If the
+original registration is unproved, give the seed's `registration_blocker`.
+Show the costed funded percentage returns, missed winners, losses avoided,
+drawdowns and best-date exclusion. Compare the same weak-market opportunities
+by positive, nonpositive and unproved prior mode return. Count independent
+dates and signal windows across Paper and APP. Market exposure remains a
+research control under §8. Keep the registration day and exploratory history
+separate from the two forward periods split on 2027-01-01. On the fixed
+2027-01-29 review, the original weekly plan's `mode_cash_guard_runs` step
+prepares the normal/stress research runs for eligible closed lots and freezes
+both with their paired receipt before sealing the input manifest. Its per-trade
+guard normalizes each lot's contribution by the original costed ticket.
+Read the observed verdicts
+or exact evidence gap. Preserve the fixed result. A subsequent confirmatory
+test requires a new registration and disjoint period.
+
+Act at the first eligible Friday. For the registered entry-clock and relay
+studies in `native_due`, use the existing study and its original receipt.
+Reconcile the matching `entry_cycle_responses` decision with this insight.
+For a qualified `refer_app_review`, complete `handoff` with `app_owner`,
+`authority_basis`, `budget_yuan`, `max_assignments`, `end_date`,
+`paired_shadow`, `stop` and `rollback`. Use the finalizer's tracked local
+APP review work item. Under its registered protocol, available authority
+and §10, own the in-scope implementation, validation, deployment readback
+and durable change notice. Record those proofs against that work item.
+Where acceptance is blocked, name the specific evidence or authority needed,
+its owner and next review. Prepare changes outside the morning execution window.
+The original APP consumer owns each eligible future assignment. Use
+`monitor_app_pilot` only with `pilot_refs` for its frozen authorization and
+original assignment, in that order. An assignment still needs actual order,
+fill, sale and fee reconciliation against its paired shadow. Hold new
+assignments or retire on a stop and keep existing exits under their owner.
+
 Choose the existing single AUTO_APPLIED or PROPOSAL_ONLY route. Fixed inputs,
 evidence_bundle, registered protocol/manifest/OOS/cost/risk/rollback and clean
 targets govern strategy changes; prose/framework confidence cannot promote one.

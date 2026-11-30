@@ -35,6 +35,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from xiaocao.live import flywheel  # noqa: E402
 from xiaocao.research import protocols, weekly_evidence, eod_feedback, strategy_followup  # noqa: E402
+from xiaocao.research import weekly_insights  # noqa: E402
 from xiaocao.kol import trading_decision  # noqa: E402
 from xiaocao.kol.publication import canonical_sha256  # noqa: E402
 from xiaocao.live import kol_policy  # noqa: E402
@@ -1197,6 +1198,7 @@ def build_plan(*, as_of: dt.date | None = None, output: Path | None = None) -> d
     data_review = weekly_evidence.build_weekly_evidence(
         ROOT, as_of=as_of,
         snapshot_dir=output.parent / (output.stem + "_inputs"),
+        prepare_mode_cash_runs=True,
     )
 
     proposals: list[dict] = []
@@ -1279,6 +1281,11 @@ def build_plan(*, as_of: dt.date | None = None, output: Path | None = None) -> d
             "dirty_file_boundary": "pre-existing dirty files are not auto-edited; emit NEEDS_HUMAN_CONFIRMATION",
         },
     }
+    if as_of.isoformat() >= weekly_insights.START:
+        plan["strategy_insight_responses"] = {
+            "input_manifest_sha256": data_review["input_manifest"]["sha256"],
+            "discovery": {}, "items": {},
+        }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(plan, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"weekly plan: wrote {_display_path(output)} ({len(proposals)} proposal(s), "
@@ -1315,6 +1322,45 @@ def _write_proposal_issues(plan: dict) -> list[str]:
         ]
         path.write_text("\n".join(body), encoding="utf-8")
         created.append(str(path.relative_to(ROOT)))
+    return created
+
+
+def _write_strategy_handoffs(plan: dict, state: dict | None) -> list[str]:
+    """Give the implementation owner a durable work item and retain its identity on later Fridays."""
+    if not state:
+        return []
+    prior = plan["data_evidence_review"]["strategy_insight_inventory"]["open"]
+    created = []
+    for key, item in state["items"].items():
+        work = dict(prior.get(key, {}).get("work_items", {}))
+        action = item["disposition"]
+        if action in {"refer_app_review", "propose_protocol_review"} and action not in work:
+            lane = "app-review" if action == "refer_app_review" else "paper-protocol"
+            owner = (item.get("handoff") or {}).get("app_owner") or item["owner"]
+            suffix = hashlib.sha256(key.encode()).hexdigest()[:12]
+            path = SCRATCH_DIR / plan["date"] / f"{lane}-{key}-{suffix}.md"
+            lines = [f"# {item['thesis']}", "", f"负责人 {owner}。下次复核 {item['next_review']}。",
+                     "", item['reason'], "", item['milestone'], "",
+                     item.get('protocol_work') or "核验协议与现有授权。已具备条件时按 §10 落实有界 APP 仿真配置、核验部署并发出变更通知，记录执行方回执。缺条件时记录具体阻碍。",
+                     "", "本周冻结的依据与交接条件", "", "```json",
+                     json.dumps({"insight_id": key, "date": plan["date"], "input_manifest_sha256": state["input_manifest_sha256"],
+                                 "evidence": item["evidence"], "eligibility": item.get("eligible_review"),
+                                 "handoff": item.get("handoff")}, ensure_ascii=False, indent=2), "```", ""]
+            if action == "refer_app_review":
+                lines.extend([f"由 APP 执行方在 output/live/book_b_live_execution/strategy_pilots/{key}/ "
+                              "保存其授权原件、逐日分配及停试标记，并绑定对应的订单、费用和退出回执。", ""])
+            body = "\n".join(lines)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with path.open("x", encoding="utf-8") as f:
+                    f.write(body)
+            except FileExistsError:
+                if path.read_text(encoding="utf-8") != body:
+                    raise ValueError(f"existing strategy handoff differs: {path}")
+            work[action] = str(path.relative_to(ROOT))
+            created.append(work[action])
+        if work:
+            item["work_items"] = work
     return created
 
 
@@ -1393,7 +1439,8 @@ def _render_execution_repair_watch(plan: dict) -> list[str]:
 
 
 def _render_report(plan: dict, *, mode: str, validation: list[str], created_issues: list[str],
-                   staged_files: list[str], blocked_dirty: list[str], strategy_state: dict | None = None) -> str:
+                   staged_files: list[str], blocked_dirty: list[str], strategy_state: dict | None = None,
+                   insight_state: dict | None = None) -> str:
     fw = plan.get("flywheel", {})
     knowledge = fw.get("knowledge", {})
     strategy = fw.get("strategy_flywheel", {})
@@ -1420,6 +1467,11 @@ def _render_report(plan: dict, *, mode: str, validation: list[str], created_issu
                   f"- 当前修复负责人：{incident['owner']}；验收边界：{incident['next_verification']}",
                   f"- 完整订单、任务轨迹、5 Why 与修复证据：[执行复核]({os.path.relpath(ROOT / incident['report_path'], WEEKLY_DIR)})。"]
     lines.extend(_render_kol_system_review(plan))
+    if insight_state is not None:
+        lines.extend(weekly_insights.render(insight_state))
+        for item in insight_state["items"].values():
+            for path in item.get("work_items", {}).values():
+                lines.append(f"- [负责人办理记录]({os.path.relpath(ROOT / path, WEEKLY_DIR)})")
     lines += ["", *weekly_evidence.render_weekly_evidence(
         plan.get("data_evidence_review") or {},
         include_exploration_proposals=not bool(plan.get("kol_system_review", {}).get("experiment_slots")),
@@ -1558,7 +1610,7 @@ def _entry_cycle_responses(plan: dict) -> dict:
 
 def _append_ledger(plan: dict, *, mode: str, report_path: str, validation: list[str],
                    files_changed: list[str], created_issues: list[str], day_pair_follow_up: dict | None = None,
-                   strategy_state: dict | None = None) -> None:
+                   strategy_state: dict | None = None, insight_state: dict | None = None) -> None:
     CHANGE_LEDGER.parent.mkdir(parents=True, exist_ok=True)
     evidence = [p["evidence_bundle"] for p in plan.get("proposals", [])]
     evidence.extend(c.get("evidence_bundle") for c in plan.get("auto_apply_candidates", [])
@@ -1584,6 +1636,8 @@ def _append_ledger(plan: dict, *, mode: str, report_path: str, validation: list[
         }
     if strategy_state is not None:
         rec["strategy_followup"] = strategy_state
+    if insight_state is not None:
+        rec["strategy_insights"] = insight_state
     if day_pair_follow_up is not None:
         rec["day_pair_follow_up"] = day_pair_follow_up
     kol_state = _kol_review_state(plan)
@@ -1647,6 +1701,9 @@ def finalize_plan(*, plan_path: Path, mode: str | None, validation: list[str],
                   auto_apply_candidate_paths: list[Path] | None = None,
                   allow_commit: bool) -> dict:
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    if (plan['date'] >= weekly_insights.START
+            and (plan.get('data_evidence_review') or {}).get('as_of') != plan['date']):
+        raise SystemExit("weekly strategy review requires the frozen evidence for the plan date")
     if plan.get("data_evidence_review"):
         snapshot_errors = weekly_evidence.verify_snapshots(plan["data_evidence_review"])
         if snapshot_errors:
@@ -1654,6 +1711,7 @@ def finalize_plan(*, plan_path: Path, mode: str | None, validation: list[str],
     _entry_cycle_responses(plan)
     day_pair_follow_up = weekly_evidence.day_pair_follow_up(plan)
     strategy_state = strategy_followup.weekly_state(plan)
+    insight_state = weekly_insights.weekly_state(plan)
     _kol_review_state(plan)  # Validate rollback/slot limit before any report or ledger writes.
     eod_feedback.weekly_response_state(plan)
     extra_candidates = _load_auto_apply_candidates(auto_apply_candidate_paths)
@@ -1688,7 +1746,7 @@ def finalize_plan(*, plan_path: Path, mode: str | None, validation: list[str],
         if errors:
             raise SystemExit("AUTO_APPLIED candidate validation failed:\n" + "\n".join(errors))
 
-    created_issues = _write_proposal_issues(plan)
+    created_issues = _write_proposal_issues(plan) + _write_strategy_handoffs(plan, insight_state)
     report = WEEKLY_DIR / f"weekly_review_{plan['date']}.md"
     report.parent.mkdir(parents=True, exist_ok=True)
     current = _git_status()
@@ -1701,11 +1759,12 @@ def finalize_plan(*, plan_path: Path, mode: str | None, validation: list[str],
     report.write_text(_render_report(plan, mode=mode, validation=validation,
                                      created_issues=created_issues,
                                      staged_files=files_changed,
-                                     blocked_dirty=blocked_dirty, strategy_state=strategy_state),
+                                     blocked_dirty=blocked_dirty, strategy_state=strategy_state, insight_state=insight_state),
                       encoding="utf-8")
     _append_ledger(plan, mode=mode, report_path=str(report.relative_to(ROOT)),
                    validation=validation, files_changed=files_changed,
-                   created_issues=created_issues, day_pair_follow_up=day_pair_follow_up, strategy_state=strategy_state)
+                   created_issues=created_issues, day_pair_follow_up=day_pair_follow_up,
+                   strategy_state=strategy_state, insight_state=insight_state)
     sha = _stage_and_commit(plan=plan, mode=mode, validation=validation, report_path=report,
                             created_issues=created_issues, allow_commit=allow_commit)
     return {
