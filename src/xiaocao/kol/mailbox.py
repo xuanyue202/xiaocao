@@ -871,6 +871,20 @@ class LiangHuiMailboxClient:
             "has_more": has_more,
         }
 
+    def read_published_handoff(self, message_id: str, *, expected_content_sha256: str) -> dict[str, Any]:
+        """Re-read an exact local send receipt, including an already acknowledged one."""
+        prior = self.ledger.handoff_state(message_id)
+        if (prior is None or prior.get("event") not in {"mailbox_send_receipted", "mailbox_send_reconciled"}
+            or prior.get("mailbox_id") != MAILBOX_ID or prior.get("object_kind") != "video"
+            or prior.get("content_sha256") != expected_content_sha256):
+            raise MailboxError("local video mailbox send receipt is unavailable")
+        response = self.exchange({
+            "event": "daily_lianghui_mailbox_input_required",
+            "operation": "get_mailbox_message",
+            "arguments": {"mailbox_id": MAILBOX_ID, "message_id": message_id},
+        })
+        return self._validate_exact_message(response, sent=prior)
+
     def get_message(
         self,
         message_id: str,

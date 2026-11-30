@@ -166,6 +166,25 @@ def inspect_identity(
     fetch_json: JsonFetcher = _fetch_json,
     probe_media: MediaProbe = _probe_media,
 ) -> dict[str, Any]:
+    """Return an auditable verdict while protecting this item from cleanup."""
+    from .xiaocao_handoff_cleanup import media_acceptance_lease
+
+    with media_acceptance_lease(subscription_dir, identity):
+        return _inspect_identity(
+            subscription_dir, identity, sniffer_url=sniffer_url, not_before=not_before,
+            fetch_json=fetch_json, probe_media=probe_media,
+        )
+
+
+def _inspect_identity(
+    subscription_dir: Path,
+    identity: str,
+    *,
+    sniffer_url: str = "http://127.0.0.1:2022",
+    not_before: str | None = None,
+    fetch_json: JsonFetcher = _fetch_json,
+    probe_media: MediaProbe = _probe_media,
+) -> dict[str, Any]:
     """Return an auditable verdict for one manifest identity."""
 
     manifest = _read_json(subscription_dir / "manifest.json")

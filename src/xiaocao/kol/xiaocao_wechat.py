@@ -1235,6 +1235,7 @@ class XiaocaoWechatLiveSubscription:
         playback_route: str = XIAOCAO_PLAYBACK_ROUTE_WECHAT_MINI_PROGRAM,
         clock: Callable[[], datetime] | None = None,
         human_entry_session_id: str | None = None,
+        after_handoff: Callable[..., dict[str, Any]] | None = None,
     ):
         self.output_dir = Path(output_dir).expanduser().resolve()
         self.manifest_path = self.output_dir / "manifest.json"
@@ -1242,6 +1243,7 @@ class XiaocaoWechatLiveSubscription:
         self.history_reader = history_reader
         self.browser_exchange = browser_exchange
         self.handoff_exchange = handoff_exchange or browser_exchange
+        self.after_handoff = after_handoff
         self.capture_driver = capture_driver
         self.contact = str(contact)
         self.password = str(password)
@@ -1856,10 +1858,12 @@ class XiaocaoWechatLiveSubscription:
             mailbox_content_sha256=str(response["content_sha256"]),
             mailbox_readback_status=str(response["mailbox_outcome"]),
         )
+        cleanup = self.after_handoff(completed, capsule) if self.after_handoff else None
         return {
             "status": "no_update",
             "handoff_dispatched": True,
             "terminal_status": "completed",
+            **({"local_media_cleanup": cleanup} if cleanup is not None else {}),
             "identity": completed["identity"],
             "capture_job_id": completed["capture_job_id"],
             "handoff_id": completed["handoff_id"],

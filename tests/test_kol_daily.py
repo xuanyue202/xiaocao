@@ -1833,6 +1833,7 @@ def test_daily_runtime_runs_xiaocao_wechat_subscription(tmp_path, monkeypatch):
             history_reader,
             browser_exchange,
             handoff_exchange,
+            after_handoff,
             capture_driver,
             contact,
             password,
@@ -1843,6 +1844,7 @@ def test_daily_runtime_runs_xiaocao_wechat_subscription(tmp_path, monkeypatch):
             assert callable(history_reader)
             assert callable(browser_exchange)
             assert callable(handoff_exchange)
+            assert callable(after_handoff)
             assert isinstance(capture_driver, FakeCaptureDriver)
             calls.append(
                 (

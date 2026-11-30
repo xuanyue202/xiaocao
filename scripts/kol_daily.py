@@ -4770,6 +4770,53 @@ class DailyRuntime:
             f"{progress.details['readback_operation']}"
         )
 
+    def _xiaocao_handoff_cleanup(self, item, capsule) -> dict[str, Any]:
+        from xiaocao.kol.xiaocao_handoff_cleanup import cleanup_local_handoff_media
+        from xiaocao.yangsheng.native import CaptureError
+
+        capture = XiaocaoLiveCaptureDriver(
+            self.args.xiaocao_wechat_output_dir, decision_output=self.args.decision_output_dir,
+        )
+        service = capture._service(item["identity"])
+        try:
+            result = cleanup_local_handoff_media(
+                self.args.xiaocao_wechat_output_dir, item, capsule, service,
+                self._mailbox().read_published_handoff,
+            )
+        except (EnrichmentError, CaptureError) as exc:
+            code = str(exc)
+            result = {"status": "retained", "reason": code if re.fullmatch(r"local_media_[a-z_]+", code)
+                      else "local_media_receipt_or_usage_unverified"}
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+            result = {"status": "retained", "reason": "local_media_path_or_evidence_unverified"}
+        if result.get("status") == "retained":
+            service._append("local_handoff_media_retained", capture_job_id=item["capture_job_id"],
+                            handoff_id=capsule["handoff_id"], reason=result["reason"])
+        return result
+
+    def reconcile_xiaocao_local_media(self, *, apply_cleanup: bool) -> dict[str, Any]:
+        from xiaocao.kol.xiaocao_handoff_cleanup import audit_local_capture_files
+
+        root = self.args.xiaocao_wechat_output_dir
+        rows = audit_local_capture_files(root, shared_ledger=root.parent.parent / "kol_capture_jobs.jsonl")
+        candidates = [row for row in rows if row["present"] and row["handoff"]]
+        results = []
+        if apply_cleanup and candidates:
+            sub = self._xiaocao_subscription()
+            manifest = sub._load()
+            for row in candidates:
+                item = manifest["items"][row["identity"]]
+                try:
+                    result = self._xiaocao_handoff_cleanup(item, sub._load_handoff(item))
+                except (EnrichmentError, OSError, ValueError, KeyError):
+                    result = {"status": "retained", "reason": "local_media_handoff_binding_unverified"}
+                results.append({**row, **result})
+        return {
+            "handoff_media_already_absent": sum(row["handoff"] and not row["present"] for row in rows),
+            "handoff_media_present": candidates, "cleanup_results": results,
+            "pending_handoff_media_present": [row for row in rows if row["present"] and not row["handoff"]],
+        }
+
     def _xiaocao_subscription(self) -> XiaocaoWechatLiveSubscription:
         history = WechatCliHistoryReader(
             self.args.xiaocao_wechat_contact,
@@ -4787,6 +4834,7 @@ class DailyRuntime:
             history_reader=history,
             browser_exchange=_read_agent_json,
             handoff_exchange=self.publish_mailbox_handoff,
+            after_handoff=self._xiaocao_handoff_cleanup,
             capture_driver=capture,
             contact=self.args.xiaocao_wechat_contact,
             password=self.args.xiaocao_live_password,
@@ -4886,6 +4934,7 @@ class DailyRuntime:
         subscription = XiaocaoWechatLiveSubscription(self.args.xiaocao_wechat_output_dir,
             history_reader=history, browser_exchange=_read_agent_json,
             handoff_exchange=self.publish_mailbox_handoff, capture_driver=capture,
+            after_handoff=self._xiaocao_handoff_cleanup,
             contact=self.args.xiaocao_wechat_contact, password=self.args.xiaocao_live_password,
             human_entry_session_id=self._human_entry_session_id,
             playback_route=XIAOCAO_PLAYBACK_ROUTE_WECHAT_MINI_PROGRAM)
@@ -4966,6 +5015,7 @@ class DailyRuntime:
             history_reader=lambda: {},
             browser_exchange=_read_agent_json,
             handoff_exchange=self.publish_mailbox_handoff,
+            after_handoff=self._xiaocao_handoff_cleanup,
             capture_driver=capture,
             contact=self.args.xiaocao_wechat_contact,
             password=self.args.xiaocao_live_password,
@@ -4987,6 +5037,7 @@ class DailyRuntime:
             history_reader=lambda: {},
             browser_exchange=_read_agent_json,
             handoff_exchange=self.publish_mailbox_handoff,
+            after_handoff=self._xiaocao_handoff_cleanup,
             capture_driver=capture,
             contact=self.args.xiaocao_wechat_contact,
             password=self.args.xiaocao_live_password,
@@ -5571,6 +5622,7 @@ def main() -> int:
             "capture-local",
             "capture-xiaocao-item",
             "capture-xiaocao-handoff",
+            "cleanup-xiaocao-media",
             "capture-wechat-official",
             "import-wechat-official",
             "process-xiaocao-handoff",
@@ -5625,6 +5677,8 @@ def main() -> int:
         help="Resume a local official-account capture repair without remote processing",
     )
     parser.add_argument("--source-identity")
+    parser.add_argument("--apply-media-cleanup", action="store_true",
+                        help="Apply exact completed-Handoff cleanup; default is ledger audit")
     parser.add_argument("--xiaocao-catalogue-media", nargs=2, metavar=("RESOURCE", "DATE"),
                         help="Validate one exact catalogue recording locally without dispatching a transfer")
     parser.add_argument("--recorded-terminal-binary", type=Path)
@@ -5663,6 +5717,8 @@ def main() -> int:
         default="site:baidu-netdisk",
     )
     args = parser.parse_args()
+    if args.apply_media_cleanup and args.command != "cleanup-xiaocao-media":
+        parser.error("--apply-media-cleanup requires cleanup-xiaocao-media")
     if args.xiaocao_catalogue_media:
         resource, day = args.xiaocao_catalogue_media
         if (args.command != "capture-xiaocao-item" or args.source_identity or args.xiaocao_backfill_since
@@ -6055,6 +6111,17 @@ def main() -> int:
             mailbox_reconciliation = runtime.reconcile_local_mailbox()
             if mailbox_reconciliation:
                 _print({"mailbox_reconciliation": mailbox_reconciliation})
+            try:
+                media_audit = runtime.reconcile_xiaocao_local_media(apply_cleanup=False)
+                if media_audit["handoff_media_present"]:
+                    with service._source_locked("xiaocao_wechat_live"):
+                        media_cleanup = runtime.reconcile_xiaocao_local_media(apply_cleanup=True)
+                    if media_cleanup["cleanup_results"]:
+                        _print({"local_handoff_media_cleanup": media_cleanup["cleanup_results"]})
+            except SourceExecutionBusy:
+                pass
+            except (EnrichmentError, OSError, ValueError, KeyError):
+                _print({"local_handoff_media_cleanup": {"status": "retained", "reason": "media_audit_unverified"}})
             result = service.run(
                 [
                     SourceAdapter(**source).coordinator_entry()
@@ -6185,12 +6252,18 @@ def main() -> int:
                         blocker_sender=_sender,
                     )
                 result, exit_code = _local_capture_outcome(result)
-                if result.get("status") != "no_update":
+                if result.get("status") != "no_update" or result.get("handoff_dispatched"):
                     _print(result)
                 follow_result = _follow_cloud_handoff(runtime, result)
                 if follow_result is not None:
                     _print(follow_result)
             return exit_code
+    if args.command == "cleanup-xiaocao-media":
+        runtime = DailyRuntime.__new__(DailyRuntime)
+        runtime.args = args
+        with service._source_locked("xiaocao_wechat_live"):
+            _print(runtime.reconcile_xiaocao_local_media(apply_cleanup=args.apply_media_cleanup))
+        return 0
     if args.command == "capture-wechat-official":
         runtime = DailyRuntime.__new__(DailyRuntime)
         runtime.args = args
