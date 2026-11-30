@@ -221,7 +221,8 @@ def test_local_cli_registers_metadata_only_discovery(tmp_path, monkeypatch):
     monkeypatch.setattr(kol_daily.DailyRuntime, "xiaocao_wechat", capture)
     monkeypatch.setattr(kol_daily.DailyRuntime, "reconcile_local_mailbox", lambda _: [])
     monkeypatch.setattr(sys, "argv", ["kol_daily.py", "capture-local",
-                                    "--output-dir", str(tmp_path)])
+                                    "--output-dir", str(tmp_path),
+                                    "--xiaocao-wechat-output-dir", str(tmp_path / "xiaocao" / "subscription")])
     assert kol_daily.main() == 0
     assert calls == ["metadata"]
 

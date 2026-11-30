@@ -126,11 +126,12 @@ class Clock:
 
 
 @pytest.fixture(autouse=True)
-def isolated_capture_companion(monkeypatch):
+def isolated_capture_companion(monkeypatch, tmp_path):
     """CLI tests must never use the workstation's deployed downloader."""
     from contextlib import nullcontext
     from xiaocao.kol import human_playback
 
+    monkeypatch.setattr(kol_daily_script, "DEFAULT_XIAOCAO_WECHAT_OUTPUT", tmp_path / "xiaocao" / "subscription")
     monkeypatch.setattr(human_playback, "human_capture_network_owner", lambda path: nullcontext())
     monkeypatch.setattr(kol_daily_script, "_run_liuguan_local_companion", lambda: {"status": "disabled"})
     monkeypatch.setattr(kol_daily_script, "_finish_liuguan_local_companion", lambda result: {"status": "disabled"})
