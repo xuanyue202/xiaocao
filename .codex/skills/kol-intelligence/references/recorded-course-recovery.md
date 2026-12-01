@@ -73,12 +73,11 @@ Use the normal OpenCLI Netdisk adapter and same-ID mailbox readback. Run the
 existing U7 cleanup after exact cloud video readiness, before mailbox Handoff.
 A later full local capture acceptance recheck requires the verified restored bytes.
 
-## Browser transport recovery through OpenCLI
+## OpenCLI course session
 
-Codex CUA `native pipe closed before response` does not establish an Edge,
-OpenCLI, account or course failure. Under the human's Nov5 repair request,
-OpenCLI is an authorized Browser path for this normally entitled recording.
-Check the pinned CLI's `daemon status` and `doctor` first; an extension connection
+Use OpenCLI for catalogue checks, login checks, playback and the player-exit
+readback in the existing entitled course. For transport diagnostics start with
+the pinned CLI's `daemon status` and `doctor`; an extension connection
 alone is not a successful page read. Reuse the connected Edge profile and a
 single `xiaocao-recorded-course` Browser session. Do not restart the user's Edge,
 copy a profile, inspect cookies/passwords, change extension access or bypass a

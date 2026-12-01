@@ -6,9 +6,19 @@ description: Run resumable Xiaocao KOL capture, handoff, analysis, publication, 
 # KOL Intelligence
 
 Keep runs resumable and evidence-bound. Prefer deterministic local APIs,
-CLIs, and logged-in browser DOM automation. Xiaocao playback exception permits
-Computer Use; do not ask user to open it. Never
-execute real-capital trades.
+CLIs, and logged-in browser DOM automation. The legacy Xiaocao native playback
+exception permits Computer Use under its own SOP. Never execute real-capital
+trades.
+
+## Xiaocao local replay tool routing
+
+For recorded-course discovery, login checks and playback, use the
+[OpenCLI course session](references/recorded-course-recovery.md#opencli-course-session).
+For Baidu Netdisk readiness, upload and cloud readback, use the hash-bound
+[OpenCLI Netdisk adapter](references/opencli-baidu-netdisk-upload.md).
+Apply these routes from the first check, including manual continuation and
+transport recovery. Do not use Codex Browser Use as a preflight or fallback
+for either route. Honor explicit site-safety denials for the denied operation.
 
 ## Repair before escalating
 
@@ -104,9 +114,8 @@ evidence ambiguity, requested edits, or explicit historical aggregation.
   and requires a direct human rollback instruction. It is not an automatic
   fallback for unpublished or unavailable recordings. No H5 live player,
   credential export, access bypass or agent WeChat UI is authorized.
-  On a Codex Browser transport failure, check the pinned OpenCLI Edge path in
-  that recorded-course SOP before requesting a Codex restart. Preserve the
-  original retained runner and independently verified source/media evidence.
+  Recover OpenCLI transport in the same Edge session. Preserve the original
+  retained runner and independently verified source/media evidence.
 - For the explicitly restored legacy mode, automatic local Xiaocao capture uses native WeChat mini-program only. H5 is
   a credential-free identity anchor, never a player/login/fallback. A configured
   human-assisted route follows its own same-capture contract; remote Baidu player

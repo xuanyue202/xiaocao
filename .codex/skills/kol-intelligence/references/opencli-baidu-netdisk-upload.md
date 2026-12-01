@@ -13,7 +13,10 @@ owns source path/SHA/size validation, the append-only durable claim, uncertain-
 side-effect handling, and authoritative cloud readback. The adapter owns exact
 folder binding, credentialed paginated `/api/list`,
 one claimed file-input attachment, and its low-level receipt. Never replace the
-pair with a click macro or hard-coded profile/path.
+pair with a click macro or hard-coded profile/path. Diagnose Edge connectivity
+and login in this same OpenCLI session. For a retained upload, use the
+hash-bound adapter's inspect-only path to check the exact folder and queue.
+Do not open or inspect Netdisk with Codex Browser Use as a preflight.
 
 An adapter `upload_submitted` result proves only one claimed input attachment;
 it is not cloud completion. Record `video_ready` only after a later complete
