@@ -1535,6 +1535,20 @@ class FounderscNativeAXBrokerAdapter(BrokerAdapter):
             raise FounderscNativeAXError("NATIVE_POSITION_FUNDS_FILL_DIRECTION_UNPROVEN")
         return positions
 
+    @staticmethod
+    def _manual_position_shares(plan: TradePlan, position_shares: int) -> int:
+        """Keep only the active split's proved parent fill out of manual shares."""
+        from .entry_clock_pilot import TAG, active_child, authorized_child
+
+        if (plan.side.upper() == "BUY" and plan.plan_id.endswith(TAG)
+                and authorized_child(plan)):
+            parent_filled = active_child.get()["filled"]
+            if (type(parent_filled) is not int or parent_filled < 0
+                    or position_shares < parent_filled):
+                raise FounderscNativeAXError("NATIVE_PILOT_PARENT_POSITION_UNPROVEN")
+            return position_shares - parent_filled
+        return position_shares
+
     @serialized_app_operation
     def probe(self, plan: TradePlan, *, buy_codes: set[str] | None = None) -> BrokerCapability:
         self.last_query_readbacks = {}
@@ -1545,7 +1559,8 @@ class FounderscNativeAXBrokerAdapter(BrokerAdapter):
                 position = self._position_for(plan, batch["positions"]["rows"])
                 owned = _integer(position["证券数量"], field="POSITION_QUANTITY") if position else 0
                 sellable = _integer(position["可卖数量"], field="SELLABLE_QUANTITY") if position else 0
-                return replace(batch["capability"], manual_position_shares=owned,
+                return replace(batch["capability"],
+                               manual_position_shares=self._manual_position_shares(plan, owned),
                                owned_position_shares=owned, sellable_shares=sellable,
                                locator_proof={"batch_preflight_reused": True})
             ready = self.ensure_native_ready(unlock_once=True)
@@ -1613,7 +1628,7 @@ class FounderscNativeAXBrokerAdapter(BrokerAdapter):
                 },
                 reason="" if submit else NATIVE_ORDER_ROUTE_NOT_PROMOTED,
                 locator_proof={"read_recovery": recovery},
-                manual_position_shares=owned,
+                manual_position_shares=self._manual_position_shares(plan, owned),
                 owned_position_shares=owned,
                 sellable_shares=sellable,
                 t1_blocked=bool(plan.side.upper() == "SELL" and

@@ -3104,3 +3104,65 @@ def test_split_equal_quantity_parent_retains_native_baseline(other, expected):
         assert "6000002" in receipt.locator_proof["baseline_order_ids"]
     else:
         assert receipt.reason=="NATIVE_PREEXISTING_EXACT_ORDER_BLOCKS_SUBMIT"
+
+
+@pytest.mark.app_simulation
+@pytest.mark.parametrize("batch_reused", [False, True])
+@pytest.mark.parametrize(
+    "position_shares,parent_filled,authorization,expected",
+    [
+        (100, 100, "active", None),
+        (50, 50, "active", None),
+        (200, 100, "active", "MANUAL_HOLDING_CONFLICT"),
+        (150, 50, "active", "MANUAL_HOLDING_CONFLICT"),
+        (99, 100, "active", "unproven"),
+        (0, 100, "active", "unproven"),
+        (100, 100, "absent", "MANUAL_HOLDING_CONFLICT"),
+        (100, 100, "wrong_hash", "MANUAL_HOLDING_CONFLICT"),
+        (100, 100, "ordinary", "MANUAL_HOLDING_CONFLICT"),
+        (100, 0, "active", "MANUAL_HOLDING_CONFLICT"),
+        (100, -1, "active", "unproven"),
+        (100, 100.0, "active", "unproven"),
+        (100, True, "active", "unproven"),
+    ],
+)
+def test_split_child_ownership_excludes_only_its_proved_parent(
+    batch_reused, position_shares, parent_filled, authorization, expected
+):
+    from contextlib import nullcontext
+    from xiaocao.live.entry_clock_pilot import active_child
+
+    child = (_plan() if authorization == "ordinary"
+             else replace(_plan(), plan_id=_plan().plan_id + ":pilot0946"))
+    native = FakeNative()
+    native.positions[1].update({
+        "证券数量": str(position_shares),
+        "可卖数量": "0",
+        "最新市值": str(position_shares * 10),
+    })
+    securities = Decimal("42054.60") + position_shares * 10
+    native.position_summary.update({
+        "资产": str(securities + 5000), "股票市值": str(securities),
+        "可用": "5000.00", "余额": "5000.00", "可取": "5000.00",
+    })
+    adapter = _adapter(native)
+    scope = adapter.submission_batch([child]) if batch_reused else nullcontext()
+    with scope:
+        token = active_child.set(None if authorization == "absent" else {
+            "child_hash": (child.plan_hash if authorization in {"active", "ordinary"}
+                           else "0" * 64),
+            "parent_plan_hash": "a" * 64,
+            "order_id": "parent101", "status": "filled", "filled": parent_filled,
+        })
+        try:
+            capability = adapter.probe(child)
+        finally:
+            active_child.reset(token)
+    if expected == "unproven":
+        assert not capability.ready and not capability.supports_submit
+    else:
+        assert capability.ready
+        assert TradingExecution._ownership_reason(child, capability) == expected
+        if expected is None:
+            assert capability.manual_position_shares == 0
+    assert native.prepare_calls == native.submit_calls == 0
