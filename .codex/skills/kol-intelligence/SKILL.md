@@ -22,6 +22,12 @@ transport recovery. Do not use Codex Browser Use for either route, including
 read-only checks and fallbacks. Honor explicit site-safety denials for the
 denied operation.
 
+Scheduled local capture finishes at Handoff: keep the same item through validated
+media, exact cloud readiness, mailbox creation and authoritative hash-bound
+readback. A local media receipt is an intermediate state. Do not select the
+media-only helper or downgrade a scheduled run to the legacy `local_media`
+setting. That helper is reserved for an explicit human request for local media.
+
 ## Repair before escalating
 
 First principle: minimize dependence on the user. Apply 5-Why,

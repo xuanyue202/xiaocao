@@ -10138,7 +10138,7 @@ def test_catalogue_media_resumes_a_bound_download_without_browser_login(monkeypa
     assert len(calls) == 1 and calls[0]["only_identity"] == identity and calls[0]["media_only"]
 
 
-def test_scheduled_local_media_validates_and_reuses_receipt_without_handoff(tmp_path):
+def test_scheduled_catalogue_finishes_handoff_with_legacy_local_media_config(tmp_path):
     root = tmp_path / "subscriptions"
     root.mkdir()
     (tmp_path / "native_share_bridge.json").write_text(json.dumps({"replay_catalog": {
@@ -10148,11 +10148,28 @@ def test_scheduled_local_media_validates_and_reuses_receipt_without_handoff(tmp_
     identity = "kol-catalogue-" + "a" * 64
     calls = []
 
-    def media(actual_identity):
-        assert actual_identity == identity
-        calls.append(actual_identity)
-        return {"status": "media_validated", "identity": identity,
-                "existing_media": len(calls) > 1}
+    capture_id = "kol-original"
+
+    def resume(surface):
+        assert surface == f"xiaocao_wechat_live:{identity}"
+        calls.append("resume")
+        if calls.count("resume") > 1:
+            return {"status": "no_update", "identity": identity,
+                    "capture_job_id": capture_id, "already_completed": True,
+                    "terminal_status": "completed"}
+        return {"status": "waiting", "waiting_items": [{
+            "identity": identity, "capture_job_id": capture_id,
+            "stage": "cloud_handoff", "status": "upload_claimed",
+            "next_poll_not_before": "2026-11-30T11:00:30+08:00",
+        }]}
+
+    def handoff(actual_identity, actual_capture):
+        assert (actual_identity, actual_capture) == (identity, capture_id)
+        calls.append("handoff")
+        return {"status": "no_update", "identity": identity,
+                "capture_job_id": capture_id, "terminal_status": "completed",
+                "handoff_dispatched": True, "handoff_id": "b" * 64,
+                "mailbox_outcome": "created", "mailbox_content_sha256": "c" * 64}
 
     runtime = SimpleNamespace(
         args=SimpleNamespace(xiaocao_wechat_output_dir=root),
@@ -10160,12 +10177,14 @@ def test_scheduled_local_media_validates_and_reuses_receipt_without_handoff(tmp_
         xiaocao_catalogue_pending=lambda: {
             "catalogue_pending": [identity], "catalogue_held": [], "catalogue_unresolved": [],
         },
-        xiaocao_catalogue_media_for_identity=media,
-        xiaocao_wechat_narrow_resume=lambda _: pytest.fail("local mode cannot dispatch upload or Handoff"),
+        xiaocao_catalogue_media_for_identity=lambda _: pytest.fail("scheduled capture must reach Handoff"),
+        xiaocao_wechat_narrow_resume=resume,
+        xiaocao_cloud_handoff=handoff,
     )
     coordinator = DailyCoordinator(tmp_path / "coordinator")
     first = kol_daily_script._capture_catalogue_queue(runtime, coordinator, slot="2026-11-30T11:00:00+08:00")
     again = kol_daily_script._capture_catalogue_queue(runtime, coordinator, slot="2026-11-30T21:00:00+08:00")
-    assert first["status"] == "completed" and first["results"][0]["local_media_validated"]
-    assert again["status"] == "no_update" and again["results"][0]["existing_media"]
-    assert calls == [identity, identity]
+    assert first["status"] == "completed" and first["results"][0]["handoff_dispatched"]
+    assert first["delivery_mode"] == "handoff"
+    assert again["status"] == "no_update" and again["results"][0]["already_completed"]
+    assert calls == ["resume", "handoff", "resume"]

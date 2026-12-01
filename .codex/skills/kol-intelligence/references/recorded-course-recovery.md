@@ -52,24 +52,26 @@ filename. Keep both titles and verify the filename again during entitled
 playback. A newly observed, ambiguous or split title remains a concrete pending
 item until its exact resource can be verified.
 
-When transfer access is unavailable, validate one explicitly selected
-resource and date with `capture-xiaocao-item --xiaocao-catalogue-media RESOURCE DATE`.
-Keep the same source slot and retained PTY. After a fresh entitled observation,
-this command uses the existing download claim, validates the compressed media
-and records listener cleanup. The result is a local media receipt. Continue the
-same subscription identity for transfer once the normal adapter is available.
+Scheduled capture completes at Handoff, as directed by the human on 2026-12-01.
+The deployed `replay_catalog.catalogue_delivery_mode` is `handoff`; the scheduled
+runner always uses the complete capture/upload/mailbox path, including when an
+older private descriptor still says `local_media`. Reuse any already validated
+local file under its original identity, capture, task and media hash. Do not
+restart its download or end a run at local media validation.
 
-The deployed course queue can set `replay_catalog.catalogue_delivery_mode` to
-`local_media` while the normal transfer surface is unavailable. Each sweep can
-discover and validate new local media, and it reuses existing media receipts.
-Report a new local validation as waiting for Handoff. Retain the file and its
-capture identifiers for the original cloud/mailbox continuation.
+The media-only command
+`capture-xiaocao-item --xiaocao-catalogue-media RESOURCE DATE` is reserved for an
+explicit human request to obtain local media. It is not a scheduled fallback
+for upload failure. Diagnose and recover the same upload job in the current
+task; an irreducible authentication or explicit policy boundary remains a
+concrete blocker, with the file and all claims retained. Never downgrade the
+scheduled delivery mode or label that blocked item completed.
 
-Turn on website-origin sending only after confirming that the authoritative
-remote writer accepts the date-only catalogue capsule. Its verified transcript
-can be retained while publication-time evidence is unresolved. Never treat
-the observation time as original publication or trigger decisions from it.
-Use the normal OpenCLI Netdisk adapter and same-ID mailbox readback. Run the
+Preserve the catalogue capsule's date-only provenance for the remote writer;
+the observation time is not original publication and must not trigger decisions.
+Use the normal OpenCLI Netdisk adapter through exact cloud readiness, mailbox
+`created|already_present` and authoritative same-ID/content/media-hash readback.
+Only the remote bound ACK establishes 全部完成. Run the
 existing U7 cleanup after exact cloud video readiness, before mailbox Handoff.
 A later full local capture acceptance recheck requires the verified restored bytes.
 

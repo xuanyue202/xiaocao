@@ -2678,7 +2678,7 @@ def _follow_cloud_handoff(
 def _capture_catalogue_queue(runtime: "DailyRuntime", coordinator: DailyCoordinator, *, slot: str) -> dict[str, Any]:
     """Drain website sources serially under the same local source ownership."""
     source = "xiaocao_wechat_live"
-    from xiaocao.kol.recorded_flow import catalogue_delivery_mode, catalogue_discovery_enabled
+    from xiaocao.kol.recorded_flow import catalogue_discovery_enabled
 
     config_path = runtime.args.xiaocao_wechat_output_dir.parent / "native_share_bridge.json"
     if not catalogue_discovery_enabled(config_path):
@@ -2686,7 +2686,6 @@ def _capture_catalogue_queue(runtime: "DailyRuntime", coordinator: DailyCoordina
     with coordinator._source_locked(source):
         if not catalogue_discovery_enabled(config_path):
             return {"status": "disabled"}
-        local_media = catalogue_delivery_mode(config_path) == "local_media"
         surface = f"{source}:source"
         adapter_blocker = coordinator.convergence.active_progress(source, narrow_resume_surface=surface)
         adapter_closure = coordinator.convergence.pending_resume(source, narrow_resume_surface=surface)
@@ -2719,18 +2718,12 @@ def _capture_catalogue_queue(runtime: "DailyRuntime", coordinator: DailyCoordina
                         "writer_progress": repair.to_dict(),
                     })
                     continue
-                def capture(surface):
-                    if not local_media:
-                        return runtime.xiaocao_wechat_narrow_resume(surface)
-                    outcome = runtime.xiaocao_catalogue_media_for_identity(identity)
-                    if outcome.get("status") == "media_validated":
-                        return {**outcome, "status": "no_update", "local_media_validated": True}
-                    return outcome
-
-                result = _classified_narrow_source(source, capture)(f"{source}:{identity}")
+                result = _classified_narrow_source(
+                    source, runtime.xiaocao_wechat_narrow_resume,
+                )(f"{source}:{identity}")
                 progress = notify_if_needed(result)
                 coordinator.record_catalogue_capture_progress(source, result, slot=slot)
-                if (not local_media and progress.status == "wait_until" and (
+                if (progress.status == "wait_until" and (
                     _cloud_handoff_binding(result) or _cloud_handoff_binding(result, stage="compressed_capture")
                 )):
                     result = _classified_narrow_source(
@@ -2739,7 +2732,7 @@ def _capture_catalogue_queue(runtime: "DailyRuntime", coordinator: DailyCoordina
                     notify_if_needed(result)
                     coordinator.record_catalogue_capture_progress(source, result, slot=slot)
                 results.append(result)
-                if result.get("handoff_dispatched") or result.get("already_completed") or result.get("local_media_validated"):
+                if result.get("handoff_dispatched") or result.get("already_completed"):
                     continue
                 waits = result.get("waiting_items") or []
                 if (len(waits) == 1 and waits[0].get("code") in {
@@ -2764,13 +2757,13 @@ def _capture_catalogue_queue(runtime: "DailyRuntime", coordinator: DailyCoordina
         coordinator.clear_catalogue_login_notice(source, slot=slot)
         drain(identity for identity in pending["catalogue_pending"] if identity not in bound)
         waiting = pending["catalogue_held"] or pending.get("catalogue_unresolved") or any(
-            not (item.get("handoff_dispatched") or item.get("already_completed") or item.get("local_media_validated"))
+            not (item.get("handoff_dispatched") or item.get("already_completed"))
             for item in results
         )
-        changed = any(not (item.get("local_media_validated") and item.get("existing_media")) for item in results)
+        changed = any(item.get("handoff_dispatched") for item in results)
         return {
             "status": "waiting" if waiting else "completed" if changed else "no_update",
-            "delivery_mode": "local_media" if local_media else "handoff",
+            "delivery_mode": "handoff",
             "results": results, "held": pending["catalogue_held"],
             "unresolved": pending.get("catalogue_unresolved", []),
         }
