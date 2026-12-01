@@ -16,9 +16,11 @@ For recorded-course discovery, login checks and playback, use the
 [OpenCLI course session](references/recorded-course-recovery.md#opencli-course-session).
 For Baidu Netdisk readiness, upload and cloud readback, use the hash-bound
 [OpenCLI Netdisk adapter](references/opencli-baidu-netdisk-upload.md).
-Apply these routes from the first check, including manual continuation and
-transport recovery. Do not use Codex Browser Use as a preflight or fallback
-for either route. Honor explicit site-safety denials for the denied operation.
+**Manual runs and scheduled runs both use OpenCLI from the first check.**
+Manual execution includes a full capture run, a single-item resume, and
+transport recovery. Do not use Codex Browser Use for either route, including
+read-only checks and fallbacks. Honor explicit site-safety denials for the
+denied operation.
 
 ## Repair before escalating
 

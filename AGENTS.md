@@ -40,6 +40,10 @@ End-to-end path: Codex Automation schedule -> automation prompt -> `xiaocao-trad
 
 ### Local KOL browser recovery
 
+Manual and scheduled Xiaocao replay capture follow the same
+[OpenCLI-only route](.codex/skills/kol-intelligence/SKILL.md#xiaocao-local-replay-tool-routing).
+Apply it before the first course or Netdisk check.
+
 For an OpenCLI timeout, unresponsive/absent Edge window or upload continuation,
 read [local capture recovery](docs/agents/local-capture-recovery.md) before acting.
 Keep the exact capture/job/upload claim; restore the existing session locally.
