@@ -2440,6 +2440,29 @@ def test_prior_idle_cancel_cannot_hide_a_bound_capture(tmp_path, monkeypatch):
     assert store.latest(armed["job_id"]) == current
 
 
+def test_advance_reuses_completed_handoff_while_another_capture_is_active(tmp_path, monkeypatch):
+    ledger, capture_id, media, duration = _capture_fixture(tmp_path)
+    netdisk = SimpleNamespace(
+        status=lambda job_id: {"job_id": job_id, "status": "video_ready"},
+        advance_opencli=lambda job_id, **_: {"job_id": job_id, "status": "video_ready"},
+    )
+    service = XiaocaoLiveService(tmp_path / "live", capture_ledger=ledger,
+                                 netdisk_service=netdisk, runner=_probe_runner(media, duration))
+    validated = service.validate_media(capture_id)
+    service._append("capture_cleanup_completed", capture_job_id=capture_id,
+        process_gone=True, api_status_unavailable=True,
+        listeners={"2022": False, "2023": False}, capture_proxy_detached=True,
+        proxy_flags={"HTTPEnable": 0, "HTTPSEnable": 0, "ProxyAutoConfigEnable": 0, "SOCKSEnable": 0},
+        observed_at="2026-11-30T18:00:00+08:00")
+    service._append("cloud_handoff_published", capture_job_id=capture_id,
+                    media_sha256=validated["media_sha256"], netdisk_job_id="same-upload")
+    monkeypatch.setattr(service, "_verified_cleanup_replay", lambda *_: pytest.fail("another capture owns singleton"))
+    monkeypatch.setattr(service, "cleanup_sniffer", lambda **_: pytest.fail("must not stop another capture"))
+    result = service.advance(capture_id, opencli_session="same-session")
+    assert result["status"] == "video_ready"
+    assert result["netdisk_job_id"] == "same-upload"
+
+
 @pytest.mark.parametrize("running", [True, False])
 def test_advance_rechecks_historical_cleanup_without_stopping_shared_capture(tmp_path, monkeypatch, running):
     ledger, capture_id, media, duration = _capture_fixture(tmp_path)
