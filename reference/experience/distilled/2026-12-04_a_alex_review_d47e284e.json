@@ -1,0 +1,218 @@
+{
+  "date": "2026-12-04",
+  "kind": "official_account_article",
+  "author": "A也叫艾利克斯",
+  "source": "微信公众号《风云突变》",
+  "evidence": [
+    {
+      "path": "/Users/xuanyue202/Documents/project/xiaocao/output/live/kol_wechat_official/evidence/5fbfa41d57459ed2c6d94ae0031fbb2aeb703bb9aee10090bb5d64902e6b21a7.md",
+      "sha256": "d47e284efb55c7cf40b167bab6a84da69b0546153332a4d91d8d6bc86f94fc28",
+      "size": 15793
+    }
+  ],
+  "authority": 0,
+  "summary": "文章提供了五组可复核的候选方法：技术迁移不能只看硬件进度；产业支出的价值量要按实际成本环节拆分；上游稀缺会通过价格与产品结构向下游传导；资本开支从股权和现金转向债务时要增加融资结构检查；在算力和高带宽内存受限时，架构优化可能替代部分硬件投入。这些均为来源归纳，尚未经过研究验证，不能自动改变策略、仓位或参数。",
+  "posture": {
+    "regime": "不写入小草全局市场姿态；该文来自其他作者，且除当日A股指数路径外缺少独立市场核验。",
+    "dominant_style": "不适用：文章没有给出A股大盘/小盘或趋势/情绪的完整风格排序。",
+    "risk": "来源提示外部事件冲击、网安高估值、消费电子需求下滑以及AI资本开支债务化等候选风险。",
+    "style_ranking": []
+  },
+  "regime_call": {
+    "horizon": "方法层面可跨周期复核；不作为当前交易姿态",
+    "what_would_falsify": "若后续数据表明迁移支出主要流向模型token、存储供给快速宽松且终端销量不受影响、AI资本开支债务化没有提高融资风险，相关候选因果链应被否定或重写。"
+  },
+  "directions": [
+    {
+      "name": "后量子密码迁移产业链",
+      "role": "候选研究方向",
+      "boundary": "来源认为迁移加速，但现役密码没有即时、广泛失效；受益环节和订单规模均未独立核验。"
+    },
+    {
+      "name": "存储上游与消费电子下游的供需分化",
+      "role": "候选研究方向",
+      "boundary": "来源数字主要来自IDC和Counterpoint转述，需用供给、价格、库存和出货数据检验。"
+    },
+    {
+      "name": "AI资本开支融资结构",
+      "role": "候选风险监测方向",
+      "boundary": "来源引用高盛预测，不能把预测值当成已经发生的融资结果。"
+    },
+    {
+      "name": "模型架构对昂贵硬件的替代",
+      "role": "候选效率研究方向",
+      "boundary": "MiniMax M4的价格与部署主张尚未独立核验，也未证明成本优势能转化为持续利润。"
+    }
+  ],
+  "stocks": [
+    {
+      "name": "Palo Alto Networks与Anthropic",
+      "role": "网安概念强化的来源案例",
+      "boundary": "仅为Project Glasswing案例，不构成证券推荐。"
+    },
+    {
+      "name": "长江存储、三星电子、SK海力士",
+      "role": "存储份额与涨价周期的来源案例",
+      "boundary": "份额数字未独立核验，且长江存储并非可直接据此交易的已核验上市标的。"
+    },
+    {
+      "name": "OpenAI与Anthropic",
+      "role": "AI实验室增长和资本约束的对照案例",
+      "boundary": "财务、估值和上市信息均需权威当前资料复核。"
+    },
+    {
+      "name": "MiniMax、华为昇腾、阿里平头哥、Kimi",
+      "role": "模型价格与国产算力部署的来源案例",
+      "boundary": "用于验证架构降本假设，不构成证券映射。"
+    }
+  ],
+  "method_principles": [
+    "评估技术迁移时，同时跟踪硬件进展、算法进展和AI辅助研究能力，不能只用硬件时间表判断风险窗口。",
+    "估算新技术带来的产业收入时，先把总成本拆成token、审计、改造、证书、设备和人工，避免把全社会迁移成本等同于模型公司收入。",
+    "分析上游稀缺时，沿着产能占用、价格、终端售价、需求弹性和份额变化逐层验证，不把上游涨价直接等同于全产业链利好。",
+    "当资本开支从股权和自有现金转向债务时，把期限、利率、偿债覆盖和再融资能力加入景气判断。",
+    "在硬件受限环境中，把稀疏化、缓存压缩、存储分层和并发效率视为可量化的替代变量，并用单位推理成本与实际吞吐验证。"
+  ],
+  "exit_lessons": [],
+  "hypotheses": [
+    {
+      "claim": "当AI显著提高跨领域数学研究效率时，后量子迁移的风险窗口会早于单纯依据量子硬件进度推算的时间表。",
+      "provenance": {
+        "author": "A也叫艾利克斯",
+        "kind": "source_causal_thesis",
+        "authority": 0
+      },
+      "source_basis": [
+        "过去二十年，密码迁移的时间表是跟着量子硬件的进度定的。",
+        "这次不一样：AI 在数学侧多提供了一个加速变量。"
+      ],
+      "related_existing_ids": [],
+      "dedup_boundary": "只研究AI辅助算法发现是否提前密码迁移窗口，不扩展为一般量子硬件预测或已发生的密码破译。",
+      "implied_rule": "安全迁移监测同时纳入硬件里程碑、算法复杂度突破和AI辅助证明进展。",
+      "falsifiable_test": "系统设计、authority=0：建立季度事件序列，比较AI辅助算法突破前后政府与企业迁移指引、采购和证书替换速度；若没有可辨认的提前或加速，否定该假设。",
+      "expected_effect": "更早识别迁移需求，但不把研究新闻误判为即时破译。",
+      "category": "technology_risk_timing"
+    },
+    {
+      "claim": "大规模密码迁移的主要商业价值更可能落在审计、系统改造、证书和设备替换，而不是模型token消耗。",
+      "provenance": {
+        "author": "A也叫艾利克斯",
+        "kind": "source_value_chain_thesis",
+        "authority": 0
+      },
+      "source_basis": [
+        "真正贵的不是“让模型看代码”，而是审计、改造、换证书、换设备这些人工和硬件环节。"
+      ],
+      "related_existing_ids": [],
+      "dedup_boundary": "只检验后量子迁移预算在模型、审计、证书、设备和实施之间的分配，不泛化为所有AI软件项目的成本结构。",
+      "implied_rule": "行业收入测算按成本环节分配，不以总迁移预算直接外推模型厂商收入。",
+      "falsifiable_test": "系统设计、authority=0：抽样披露迁移项目的预算结构和供应商订单，比较模型服务费用与人工、硬件、证书及集成费用占比；若模型费用占主导，否定该假设。",
+      "expected_effect": "减少把主题总空间错误映射到单一模型公司的估值偏差。",
+      "category": "industry_value_chain"
+    },
+    {
+      "claim": "AI资本开支是否可持续取决于资本回报相对资金成本的安全垫和自由现金流融资能力，而不由负现金流或订单紧张单独决定。",
+      "provenance": {
+        "author": "A也叫艾利克斯",
+        "kind": "source_refinement_of_existing_candidate",
+        "authority": 0
+      },
+      "source_basis": [
+        "资金来源会从股权、自有现金转向债权。",
+        "接下来盯的不只是资本开支有多大，还有借钱的结构稳不稳。"
+      ],
+      "related_existing_ids": [
+        "XH-298",
+        "XH-263"
+      ],
+      "dedup_boundary": "归并既有XH-298：本次来源为该候选提供新的来源归属和待验案例，未提供足以隔离独立增量的研究设计；不登记新的同义候选。 XH-263关注单个AI项目的全债务、资本成本和信用传染；本候选关注全球AI资本开支从股权/现金向债务迁移后的宏观融资结构、期限和周期持续性。",
+      "implied_rule": "评估AI投资周期时同时检查债务期限、利率、现金流覆盖和再融资需求。",
+      "falsifiable_test": "系统设计、authority=0：跟踪主要参与者新增债务占资本开支的比例、利息覆盖率与项目回报；若债务化没有提高资金成本或削弱投资延续性，否定该假设。",
+      "expected_effect": "在资本开支总额仍增长时提前发现信用和再融资风险。",
+      "category": "capital_cycle"
+    },
+    {
+      "claim": "在高端算力和高带宽内存受限时，稀疏注意力、KV缓存压缩与SSD分层能够以架构效率替代部分硬件投入并降低单位推理成本。",
+      "provenance": {
+        "author": "A也叫艾利克斯",
+        "kind": "source_architecture_economics_thesis",
+        "authority": 0
+      },
+      "source_basis": [
+        "每个 token 需要的 KV 缓存降到上一代的约四分之一",
+        "在高端算力和存储都被卡住的条件下，用架构换算力，是另一种答案。"
+      ],
+      "related_existing_ids": [
+        "XH-406",
+        "XH-410",
+        "XH-413"
+      ],
+      "dedup_boundary": "XH-406研究推理降价/缓存与需求支出放缓，XH-410研究开放工程和算力采用，XH-413研究加速卡单卡经济性；本候选只检验模型内部稀疏注意力、KV压缩和SSD分层在质量约束下对HBM占用、吞吐与全生命周期推理成本的替代效应。",
+      "implied_rule": "模型竞争力比较加入单位token成本、并发吞吐、延迟和质量保持度，而不只比较参数规模。",
+      "falsifiable_test": "系统设计、authority=0：在相同质量、上下文长度和延迟约束下，对比相关架构与密集架构的HBM占用、吞吐、SSD开销和全生命周期成本；若成本优势消失，否定该假设。",
+      "expected_effect": "识别硬件受限环境中的效率型竞争优势，同时避免把低报价直接等同于盈利能力。",
+      "category": "model_economics"
+    }
+  ],
+  "timing_notes": [
+    "密码迁移假设是多年期方法，不代表当前密码已被破解。",
+    "存储供需假设的来源窗口覆盖2026至2029年，必须按季度更新产能、价格和终端销量。",
+    "AI融资结构假设主要面向2027年资本开支周期。",
+    "MiniMax M4案例是2026年12月的产品事件，后续需以真实成本、质量和客户采用检验。"
+  ],
+  "typo_corrections": [],
+  "decision_trace": [
+    {
+      "observation": "来源称AI参与发现新的格密码算法，同时官方和企业要求加快后量子迁移。",
+      "inference": "算法进展增加了迁移时间表的不确定性，但不等于现役密码即时失效。",
+      "action": "把AI辅助算法进展加入迁移监测，并继续要求独立安全评估。"
+    },
+    {
+      "observation": "来源估算迁移总支出很大，但指出模型token成本只占很小部分。",
+      "inference": "产业价值可能主要落在审计、改造、证书和设备环节。",
+      "action": "研究时按成本环节和订单证据分配受益，不把总预算全部归给模型厂商。"
+    },
+    {
+      "observation": "来源称AI订单占用约一半存储产能，存储价格上涨而手机与PC出货预测下调。",
+      "inference": "上游稀缺可能通过价格向下游传导，并在价格敏感的低端市场放大需求破坏。",
+      "action": "分开验证上游盈利、终端需求和厂商份额。"
+    },
+    {
+      "observation": "来源称AI投资仍增长，但资金来源将更多转向债务。",
+      "inference": "资本开支总额不能单独说明周期安全性。",
+      "action": "加入债务期限、利息覆盖和再融资结构检查。"
+    },
+    {
+      "observation": "来源称MiniMax通过稀疏注意力和SSD分层降低显存占用及报价。",
+      "inference": "架构效率可能替代部分昂贵硬件。",
+      "action": "用质量约束下的单位成本、吞吐和延迟做可重复测试。"
+    }
+  ],
+  "judgment_heuristics": [
+    "把即时安全状态与迁移所需时间分开判断。",
+    "把主题总市场空间与不同供应环节可获得的收入分开。",
+    "把上游涨价利好与下游需求破坏分开。",
+    "把资本开支规模与融资质量分开。",
+    "把低报价与可持续盈利分开。"
+  ],
+  "action_summary": {
+    "posture_update": "no_change：其他作者的来源材料不改写小草全局A股姿态，且当前证据不足以形成多源全局综合。",
+    "playbook_update": "candidate_only：五条方法原则仅进入authority=0研究候选，不写入确定性交易规则。",
+    "hypothesis_update": "三条新增authority=0候选；AI融资结构归并XH-298。存储传导仅部分涉及XH-309，保留方法反馈，不计作该完整命题的重复来源。",
+    "audit_evidence": "已绑定完整公众号Markdown及其SHA-256；未把文章转述当作独立事实验证。",
+    "instrumentation_todo": "后续研究需补充迁移项目预算结构、存储产能与价格、终端销量、AI融资债务结构及模型单位推理成本。",
+    "routing": [
+      "authority0_hypothesis_backlog",
+      "manual_research_review",
+      "no_strategy_parameter_change",
+      "no_posture_timeline_change"
+    ]
+  },
+  "prior_feedback": [
+    {
+      "hypothesis_id": "XH-309",
+      "verdict": "partial_mechanism_only_not_recurrence",
+      "reason": "本来源支持内存涨价传导终端售价和销量，不支持终端需求破坏会限制上游周期；反而强调AI持续占用产能。仅作方法层面的部分机制反馈，不增加既有候选的来源重复计数。"
+    }
+  ]
+}
