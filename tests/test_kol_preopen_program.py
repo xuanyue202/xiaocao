@@ -80,6 +80,31 @@ def test_repeated_unchanged_input_never_renews_phase_budget(source,monkeypatch):
     assert len(list((program.path.parent/'stages').glob('*/stage.json')))==1
 
 
+def test_refreshed_context_requires_its_own_review_without_resetting_budget(source,monkeypatch):
+    program,current,stage_path,stage,inputs,dispatch,dispatch_path=staged(source,monkeypatch)
+    pp.record_dispatch(Path(stage['input_path']),dispatch_path,now=current[0])
+    context=copy.deepcopy(source['context'])
+    context['as_of']=current[0].isoformat()
+    context['context_sha256']=prep.canonical_sha256({k:v for k,v in context.items() if k!='context_sha256'})
+    context_path=save(source['root']/'context-first.json',context)
+    original=pp.record_review(Path(stage['input_path']),context_path,now=current[0]+timedelta(minutes=1))
+    context['as_of']=(current[0]+timedelta(minutes=2)).isoformat()
+    context['context_sha256']=prep.canonical_sha256({k:v for k,v in context.items() if k!='context_sha256'})
+    refreshed=save(source['root']/'context-refreshed.json',context)
+    draft=copy.deepcopy(source['draft']);draft['prepared_at']=(current[0]+timedelta(minutes=10)).isoformat()
+    review=copy.deepcopy(source['review']);review.update(reviewer_id='source-owner',reviewed_at=(current[0]+timedelta(minutes=15)).isoformat())
+    with pytest.raises(FileNotFoundError):
+        pp.validate_acceptance(inputs,draft,review,dispatch,context,now=current[0]+timedelta(minutes=16))
+    revision=pp.record_review(Path(stage['input_path']),refreshed,now=current[0]+timedelta(minutes=3))
+    assert pp.record_review(Path(stage['input_path']),refreshed,now=current[0]+timedelta(minutes=4))==revision
+    assert revision['original_review_sha256']==original['sha256']
+    assert pp.read(stage_path.with_name('review-open.json'))==original
+    assert pp.read(stage_path)==stage
+    assert pp.validate_acceptance(inputs,draft,review,dispatch,context,now=current[0]+timedelta(minutes=16))['review_open_sha256']==revision['sha256']
+    with pytest.raises(ValueError,match='NOT_STARTED_IN_TIME'):
+        pp.record_review(Path(stage['input_path']),refreshed,now=prep.aware(stage['review_open_by'])+timedelta(seconds=1))
+
+
 def test_source_floor_is_0730_even_when_preparation_wakes_at0630(tmp_path,monkeypatch):
     path,value=plan(tmp_path,monkeypatch)
     monkeypatch.setenv('XIAOCAO_KOL_PREOPEN_PLAN',str(path))

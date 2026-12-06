@@ -97,9 +97,25 @@ def record_review(input_path: Path, context_path: Path, *, now: datetime) -> dic
             or prep.aware(context['as_of']) > now
             or not (prep.aware(dispatched['recorded_at']) <= now <= prep.aware(stage['review_open_by']))):
         raise ValueError('KOL_PREOPEN_REVIEW_NOT_STARTED_IN_TIME')
-    return seal(stage_path.with_name('review-open.json'), {'stage_sha256':stage['sha256'],
+    review_path = stage_path.with_name('review-open.json')
+    previous = read(review_path) if review_path.exists() else None
+    if previous and previous['context_sha256'] == context_sha:
+        return previous
+    if previous:
+        review_path = stage_path.with_name(f'review-open.{context_sha}.json')
+        if review_path.exists():
+            revision = read(review_path)
+            if (revision.get('original_review_sha256') != previous['sha256']
+                    or revision['stage_sha256'] != stage['sha256']
+                    or revision['input_sha256'] != stage['input_sha256']
+                    or revision['reviewer_id'] != plan['owner_thread_id']
+                    or revision['context_sha256'] != context_sha):
+                raise ValueError('KOL_PREOPEN_REVIEW_CONTEXT_REVISION_INVALID')
+            return revision
+    return seal(review_path, {'stage_sha256':stage['sha256'],
         'input_sha256':stage['input_sha256'], 'reviewer_id':plan['owner_thread_id'],
-        'context_sha256':context_sha, 'context_path':str(context_path.resolve()), 'opened_at':now.isoformat()})
+        'context_sha256':context_sha, 'context_path':str(context_path.resolve()), 'opened_at':now.isoformat(),
+        **({'original_review_sha256':previous['sha256']} if previous else {})})
 
 
 def validate_acceptance(inputs: dict, draft: dict, review: dict, dispatch: dict,
@@ -107,6 +123,13 @@ def validate_acceptance(inputs: dict, draft: dict, review: dict, dispatch: dict,
     stage_path, stage, plan = stage_for_input(inputs)
     dispatched = read(stage_path.with_name('dispatch.json'))
     opened = read(stage_path.with_name('review-open.json'))
+    if opened['context_sha256'] != context['context_sha256']:
+        original = opened
+        opened = read(stage_path.with_name(f"review-open.{context['context_sha256']}.json"))
+        if (opened.get('original_review_sha256') != original['sha256']
+                or not (prep.aware(original['opened_at']) <= prep.aware(opened['opened_at'])
+                        <= prep.aware(stage['review_open_by']))):
+            raise ValueError('KOL_PREOPEN_REVIEW_CONTEXT_REVISION_INVALID')
     if (dispatched['stage_sha256'] != stage['sha256'] or opened['stage_sha256'] != stage['sha256']
             or dispatched['input_sha256'] != stage['input_sha256'] or opened['input_sha256'] != stage['input_sha256']
             or dispatched['dispatch_sha256'] != canonical_sha256(dispatch)
