@@ -166,6 +166,79 @@ def observe_relay_ranking(client, day, pool, deadline, clock):
     return record
 
 
+def observe_low_absorption(client, day, pool, deadline, clock):
+    """Observe every natural low-absorption member, without selection or orders."""
+    record = {'authority': 0, 'requested_day': day, 'reads': [], 'stocks': [],
+              'purpose': 'current_applicability_evidence_not_entry_authority'}
+    if pool.get('status') != 'observed':
+        return {**record, 'status': 'pool_unavailable'}
+    codes = pool['codes']
+    if len(set(codes)) != len(codes):
+        return {**record, 'status': 'duplicate_pool_member'}
+    if clock().astimezone(CHINA).date().isoformat() != day:
+        return {**record, 'status': 'observation_day_mismatch'}
+    missing = False
+    quote_gaps = []
+    fields = ('cjs', 'xcjw', 'dwcjs', 'isLow', 'isBottom', 'trade', 'openPctChangeRate')
+    required = set(fields) - {'dwcjs'}
+    try:
+        for offset in range(0, len(codes), 80):
+            batch = codes[offset:offset + 80]
+            start = clock()
+            if start >= deadline:
+                return {**record, 'status': 'window_missed'}
+            read = {'started_at': start.isoformat(), 'requested_codes': batch}
+            record['reads'].append(read)
+            rows = client.get_xiao_cao_index_v2(day, batch)
+            end = clock()
+            read.update(completed_at=end.isoformat(), response_rows=rows,
+                        response_sha256=hashlib.sha256(encoded(rows)).hexdigest())
+            if end >= deadline:
+                return {**record, 'status': 'late_response'}
+            by_code = {row['code']: row for row in rows}
+            if len(rows) != len(batch) or set(by_code) != set(batch):
+                return {**record, 'status': 'score_identity_mismatch'}
+            for code in batch:
+                row = by_code[code]
+                dates = {datetime.fromisoformat(str(row[k])).date().isoformat()
+                         for k in ('tradeDate', 'trade_date') if row.get(k) is not None}
+                if dates and dates != {day}:
+                    return {**record, 'status': 'score_date_mismatch', 'code': code}
+                stock = {'code': code, 'codeName': row.get('codeName'),
+                         'provider_trade_day': day if dates else None,
+                         'tradeTimestamp': row.get('tradeTimestamp'),
+                         'observed_at': start.isoformat()}
+                stamp = row.get('tradeTimestamp')
+                time_status = 'missing' if stamp in (None, '') else 'malformed'
+                if isinstance(stamp, str) and re.fullmatch(r'\d{2}:\d{2}:\d{2}(?::\d{3})?', stamp):
+                    try:
+                        # Date remains explicitly unproved when the provider omits it.
+                        quote_clock = datetime.fromisoformat(day + 'T' + stamp[:8]).replace(tzinfo=CHINA)
+                        stock['quote_age_seconds_on_requested_day'] = (end - quote_clock).total_seconds()
+                        time_status = 'future' if quote_clock > end else 'clock_format_valid'
+                    except ValueError:
+                        pass
+                stock['quote_time_status'] = time_status
+                if time_status != 'clock_format_valid':
+                    quote_gaps.append({'code': code, 'reason': time_status})
+                for field in fields:
+                    value = row.get(field)
+                    valid = type(value) in (int, float) and math.isfinite(value)
+                    if field in {'isLow', 'isBottom'}:
+                        valid = valid and value in (0, 1)
+                    if field == 'trade':
+                        valid = valid and value > 0
+                    stock[field] = value if valid else None
+                    missing |= field in required and not valid
+                record['stocks'].append(stock)
+        record['quote_time_gaps'] = quote_gaps
+        record['status'] = ('missing_metrics' if missing else
+                            'missing_quote_time' if quote_gaps else 'observed')
+    except Exception as exc:
+        record.update(status='read_error', reason=type(exc).__name__)
+    return record
+
+
 def membership_match(a, b):
     if not a or not b:
         return None
@@ -289,6 +362,10 @@ def observe_session(
             receipt["relay_ranking"] = observe_relay_ranking(
                 client, day, current["jieli"], deadline, clock
             )
+            # Supporting evidence only; failures do not change other studies.
+            # Reuse the same owner, natural pool and unchanged absolute window.
+            receipt['low_absorption'] = observe_low_absorption(
+                client, day, current['dixi'], deadline, clock)
             receipt["receipt_sha256"] = hashlib.sha256(encoded(receipt)).hexdigest()
             atomic_write(path, encoded(receipt) + b"\n", immutable=True)
         data, error = read_receipt(path, day, minute, previous)
@@ -313,5 +390,7 @@ def observe_session(
             "relay_rank_status": data.get("relay_ranking", {}).get(
                 "status", "legacy_unobserved"
             ),
+            'low_absorption_status': data.get('low_absorption', {}).get(
+                'status', 'legacy_unobserved'),
         }
     return summary

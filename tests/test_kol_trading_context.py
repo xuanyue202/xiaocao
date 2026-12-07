@@ -916,3 +916,20 @@ def test_decision_sources_rebuild_bad_cache_and_preserve_manifest_order(tmp_path
     assert repaired['coverage']['recovered_cache_issues']
     assert td.context_readiness(repaired, clock=clock)['status'] == 'context_ready'
     assert first['viewpoints'] == repaired['viewpoints']
+
+
+@pytest.mark.parametrize('author, expected', [('甲作者', 0), ('xiaocao', 1)])
+def test_projection_distinguishes_primary_source_availability_from_record_quality(tmp_path, author, expected):
+    items = [publication(author)]
+    register(tmp_path, items)
+    context = build(tmp_path, Reader(items), Clock())
+    summary = tc.write_trading_projection(context, repo_root=tmp_path)
+    # Valid other-author records must remain usable, while missing Xiaocao is visible.
+    assert summary['status'] == 'ready'
+    assert summary['counts']['selected_viewpoints'] == 1
+    coverage = summary['source_coverage']
+    assert coverage['current_eligible_viewpoint_count'] == expected
+    assert coverage['status'] == ('available' if expected else 'unavailable')
+    assert coverage['scope'] == 'registered_publications_only'
+    if not expected:
+        assert coverage['reason'] == 'KOL_PRIMARY_CURRENT_VIEWPOINT_UNAVAILABLE'

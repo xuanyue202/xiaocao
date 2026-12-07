@@ -563,11 +563,12 @@ def test_recovery_of_scaled_intent_keeps_original_hash_when_policy_relaxes(tmp_p
 
 
 @pytest.mark.app_simulation
-def test_review_request_only_new_candidates_and_bounded_by_entry_window(tmp_path):
+@pytest.mark.parametrize('minute, second, remaining', [(26, 30, 60), (28, 30, 0)])
+def test_review_request_only_new_candidates_and_bounded_by_entry_window(tmp_path, minute, second, remaining):
     config = _morning(tmp_path)
     requests = []
     seen = []
-    clock = MORNING.replace(hour=3, minute=29)
+    clock = MORNING.replace(hour=1, minute=minute, second=second)
 
     def review(request):
         # The strict policy hash is also used before draft materialization.
@@ -580,7 +581,7 @@ def test_review_request_only_new_candidates_and_bounded_by_entry_window(tmp_path
     receipt = run_book_b_live_morning(config, execute=_execute_capture(seen), now=lambda: clock,
                                     risk_provider=_risk, review_rendezvous=review)
     assert receipt.review_rendezvous["status"] == "timed_out"
-    assert requests[0]["max_wait_seconds"] == 60
+    assert requests[0]["max_wait_seconds"] == remaining
     assert requests[0]["freeze_sha256"] == config.dated_freeze_receipt["snapshot_sha256"]
     assert [row["code"] for row in requests[0]["candidates"]] == ["000001.XSHE"]
     recovered = run_book_b_live_morning(config, execute=_execute_capture(seen), now=lambda: clock,

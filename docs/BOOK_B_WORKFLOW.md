@@ -236,3 +236,16 @@ daily morning 先提交 baseline，再用已接受准备生成独立推荐预览
 The original Paper supervisor requests the complete set of eligible priority securities plus its eight ranked reserves. The opening quote request is shared. When a symbol needs its own trade witness or minute-price check, selected names go first. The v2 capture binds the exact requested lists to the original selection and source observations. The locked writer rechecks the current judgment, valid entry and first-minute HIGH evidence. It uses the full priced shortlist in original candidate order when allocating board lots under the existing cash, exposure and per-mode limits.
 
 The weekly review separates extra shares in an originally selected holding from a trade in a replacement. A missing pre-risk seat, an unproved price, and a zero-share final approval have different consequences for this comparison.
+
+用户另行明确授权的独立小仓位探索不重开已终结晨间批次。已成交实验可通过
+`experimental_monitor_contexts` 仅接入现有 v5 退出上下文：核验原 canonical intent、
+原 decision 的 allocation proof/hash、精确全成柜台回执和当前自有数量。该回执
+不授予新买、KOL 政策或永久参数权限；不修改原计划、成交或晨间 freeze。缺证
+仍为 strategy_source_unproven，T+1、当前 APP 可卖量、行情和原退出窗口保持。
+
+盘前 `kol_source_coverage` 单独披露小草已登记最新报告、排除原因及当前合格
+短线观点数。投影质量通过仅表示记录有效，不表示存在可用的小草当前判断；
+缺失不能由其他作者的内部覆盖率掩盖，也不改变独立基线或订单安全门。
+既有 entry-clock 研究 owner 的自然池观察保存完整低吸成员的指标与时间、
+原响应/hash和读取缺口，不按 COLD 或原规则命中池裁剪。它保持 authority=0，
+只为当前适用性和独立试验准备提供证据，旧回执不重放，不授予新买或政策权限。

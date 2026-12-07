@@ -187,6 +187,11 @@ def load_monitor_contexts(
     contexts: dict[str, dict[str, Any]] = {}
     grouped: dict[str, list[BookBLiveOwnedLot]] = {}
     for lot in lots:
+        from .experimental_monitor import load_experimental_context
+        experimental = load_experimental_context(Path(freeze_dir), lot)
+        if experimental is not None:
+            contexts[lot.owned_lot_id] = experimental
+            continue
         grouped.setdefault(lot.entry_date, []).append(lot)
     for entry_date, dated_lots in grouped.items():
         root = Path(freeze_dir)

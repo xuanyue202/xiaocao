@@ -61,8 +61,15 @@ itself a user blocker. Check bound dialogs before every native batch/order.
 The original09:24 boundary refresh and heartbeats own later readiness; no blind
 model polling or repeated unchanged stdin calls during the quiet wait.
 
-On book_b_morning_checklist use its exact checklist_path. On
-book_b_kol_inputs_prepared consume that original input/projection and automatic
+On book_b_morning_checklist use its exact checklist_path. Its kol_source_coverage
+item separates valid projection records from usable Xiaocao judgment inputs:
+inspect current_eligible_viewpoint_count, latest registered reports and their
+exclusion reasons. An unavailable primary view is a named source/application
+gap even when 7/7 selected views are loaded. It is not completed KOL judgment
+or proof that the market has no opportunity. Keep independently valid support
+and the baseline/execution gates intact.
+
+On book_b_kol_inputs_prepared consume that original input/projection and automatic
 shared rolling adoption. See [opening preparation](../kol-opening-preparation.md).
 preparation_status=shared_rolling_adopted proves reasoning reuse under this APP
 owner, with source_worker_id and preparation_adoption_path; no new full-source

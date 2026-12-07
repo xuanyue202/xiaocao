@@ -334,6 +334,8 @@ def test_original_app_inputs_adopt_shared_reasoning_without_a_source_worker(sour
     result=morning.prepare_inputs(checklist,repo_root=source['root'])
     assert result['preparation_status']=='shared_rolling_adopted'
     assert result['worker_id'] is None and result['source_worker_id']==source['value']['worker_id']
+    assert checklist.read()['items']['kol_source_coverage']['status'] == 'degraded'
+    assert checklist.read()['items']['kol_projection']['status'] == 'passed'
     loaded=checklist.read()['items']['kol_inputs_loaded']
     assert loaded['status']=='passed'
     adopted=prep.read_json(Path(loaded['evidence']['preparation_adoption_path']))

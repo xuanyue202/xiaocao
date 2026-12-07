@@ -1038,6 +1038,10 @@ def latest_report_coverage(context: dict, projection: dict, *, kol_id: str) -> d
                             excluded_by_reason=selected['excluded_by_reason'])
     active = [row for row in projection['active_viewpoints'] if row['kol_id'] == kol_id]
     return {'scope': 'registered_publications_only', 'as_of': context['as_of'],
+            'kol_id': kol_id,
+            'status': 'available' if active else 'unavailable',
+            'reason': None if active else 'KOL_PRIMARY_CURRENT_VIEWPOINT_UNAVAILABLE',
+            'current_eligible_viewpoint_count': len(active),
             'registered_report_count': len(reports), 'latest_reports': coverage,
             'latest_eligible_source_published_at': max(
                 (row['source_published_at'] for row in active), key=_timestamp, default=None)}
@@ -1193,6 +1197,9 @@ def write_trading_projection(
             "trading_authority": "none",
         },
     }
+    # Record integrity and a usable Xiaocao judgment input are separate facts.
+    # This diagnostic never changes eligibility or the semantic fingerprint.
+    projection['source_coverage'] = latest_report_coverage(context, projection, kol_id='kol-xiaocao')
     projection["projection_sha256"] = canonical_sha256(projection)
     directory = Path(repo_root).resolve() / "output/live/kol_policy/projections"
     directory.mkdir(parents=True, exist_ok=True)
@@ -1227,6 +1234,7 @@ def write_trading_projection(
         "projection_sha256": projection["projection_sha256"],
         "context_sha256": context["context_sha256"],
         "source_fingerprint": projection["source_fingerprint"],
+        "source_coverage": projection['source_coverage'],
         "counts": {
             "selected_viewpoints": len(projection["active_viewpoints"]),
             "eligible_viewpoints": selection["eligible_count"],

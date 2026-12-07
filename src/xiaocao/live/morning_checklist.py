@@ -16,6 +16,7 @@ ITEMS = {
     "market_auth": ("09:00", "hard"),
     "transport": ("09:00", "support"),
     "kol_projection": ("09:00–09:20", "support"),
+    "kol_source_coverage": ("09:00–09:20", "support"),
     "kol_inputs_loaded": ("09:00–09:20", "support"),
     "app_boundary": ("09:24", "hard"),
     "original_bundle": ("冻结后", "hard"),
@@ -90,7 +91,10 @@ class MorningChecklist:
         with self.path.with_suffix(".lock").open("a+") as lock:
             file_lock(lock.fileno(), wait=not nonblocking)
             payload = self.read()
-            entry = payload["items"][item]
+            phase, kind = ITEMS[item]
+            entry = payload["items"].setdefault(item, {
+                'phase': phase, 'kind': kind, 'status': 'pending',
+                'observed_at': None, 'valid_until': None, 'evidence': None, 'reason': None})
             if entry.get("first_observed_at") is None and evidence:
                 entry["first_observed_at"] = clock.isoformat()
                 entry["first_evidence"] = evidence

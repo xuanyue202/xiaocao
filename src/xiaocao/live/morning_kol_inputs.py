@@ -28,6 +28,12 @@ def prepare_inputs(checklist: MorningChecklist, *, repo_root: Path) -> dict:
                 "projection_path": str(projection_path), "projection_sha256": summary["projection_sha256"],
                 "source_fingerprint": payload["source_fingerprint"], "counts": summary.get("counts"),
                 "quality": payload["quality"], "viewpoint_ids_sha256": _hash(payload["viewpoint_ids"]), "rules_sha256": _hash(payload["rules"])}
+    coverage = summary.get('source_coverage') or {}
+    evidence['source_coverage'] = coverage
+    primary_available = coverage.get('status') == 'available'
+    checklist.record('kol_source_coverage', 'passed' if primary_available else 'degraded',
+                     evidence=coverage, reason=None if primary_available else
+                     coverage.get('reason') or 'KOL_PRIMARY_SOURCE_COVERAGE_UNPROVED')
     checklist.record("kol_projection", "passed" if payload["quality"] == "ready" else "degraded",
                      evidence=evidence, reason=None if payload["quality"] == "ready" else "SOURCE_COVERAGE_DEGRADED")
     # The source writer's brief is independent of APP login/account readiness.

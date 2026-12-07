@@ -57,3 +57,10 @@ Retry proved pre-send pending WeCom notices through existing outboxes; retain
 uncertain claims. Separate APP/Paper/research status and actual cash/NAV freshness.
 A gate stop is not a completed full monitor. Finish after owned recovery or exact
 unresolved readback/budget limit; no expired-window replay or extra KOL work.
+
+Explicitly user-authorized one-off exploratory BUYs may have a separately registered
+experimental_monitor_contexts receipt. The production loader validates the unchanged
+canonical intent, original decision hash, exact proved full fill and current owned
+quantity before using the existing v5 exit profile. This context grants no entry,
+KOL-policy or parameter authority and never rewrites the morning bundle. Missing or
+mismatched context remains strategy_source_unproven; T+1 and current exit guards apply.

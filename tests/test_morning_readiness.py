@@ -121,3 +121,19 @@ def test_pending_notice_includes_known_order_without_fabricating_fills():
     assert "成交数量待核对" in body and "6000110" in body
     _, body = message("golden-window", "2026-10-14", facts)
     assert "6000110" in body and "成交数量待核对" in body
+
+
+def test_new_source_audit_item_preserves_existing_checklist_observations(tmp_path):
+    check = checklist(tmp_path)
+    check.record('app_ready', 'passed', evidence={'account_binding': 'proven'}, observed_at=NOW)
+    old = json.loads(check.path.read_text())
+    old['items'].pop('kol_source_coverage')
+    check.path.write_text(json.dumps(old))
+    proof = old['items']['app_ready']['observation_path']
+    check.record('kol_source_coverage', 'degraded', observed_at=NOW + timedelta(seconds=1),
+                 evidence={'current_eligible_viewpoint_count': 0},
+                 reason='KOL_PRIMARY_CURRENT_VIEWPOINT_UNAVAILABLE')
+    result = check.read()
+    assert result['items']['app_ready'] == old['items']['app_ready']
+    assert Path(proof).is_file()
+    assert result['items']['kol_source_coverage']['status'] == 'degraded'

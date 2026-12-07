@@ -80,6 +80,8 @@ def test_natural_memberships_and_exact_comparisons(tmp_path, monkeypatch):
     r = json.loads((tmp_path / DAY / "1517.json").read_text())
     assert r["relay_ranking"]["ordered_codes"] == NEW
     assert r["relay_ranking"]["status"] == "observed"
+    # Incomplete optional low-absorption metrics do not erase the pool/relay proof.
+    assert r['low_absorption']['status'] == 'missing_metrics'
     by = r["comparisons"]["jieli"]
     assert (
         by["opening"]["prior_date"]["equal"]
@@ -94,12 +96,14 @@ def test_natural_memberships_and_exact_comparisons(tmp_path, monkeypatch):
     # Original membership-only receipts keep their evidence and never trigger late reads.
     path = tmp_path / DAY / "1517.json"
     r.pop("relay_ranking")
+    r.pop('low_absorption')
     r.pop("receipt_sha256")
     r["receipt_sha256"] = hashlib.sha256(obs.encoded(r)).hexdigest()
     legacy = obs.encoded(r)
     path.write_bytes(legacy)
     summary = observe(False)["1517"]
     assert summary["complete"] and summary["relay_rank_status"] == "legacy_unobserved"
+    assert summary['low_absorption_status'] == 'legacy_unobserved'
     assert path.read_bytes() == legacy and len(q.reads) == 15
 
 
@@ -243,3 +247,62 @@ def test_incomplete_relay_observations_remain_gaps(issue, expected):
         }
     else:
         assert rank["stocks"] == []
+
+
+def test_low_absorption_observation_keeps_all_new_members_without_formal_qualification():
+    clock = Clock('09:32:00')
+    codes = [f'{i:06}.XSHE' for i in range(1, 84)]
+
+    class Details:
+        def __init__(self): self.calls = []
+        def get_xiao_cao_index_v2(self, day, batch):
+            self.calls.append(list(batch))
+            return [{'code': c, 'cjs': 14.82, 'xcjw': 186.4, 'dwcjs': 0,
+                     'isLow': 1, 'isBottom': 0, 'trade': 2.14, 'openPctChangeRate': -1.41,
+                     'tradeTimestamp': '09:32:00:000', 'mode_state': 'COLD'} for c in reversed(batch)]
+    client = Details()
+    result = obs.observe_low_absorption(client, DAY, {'status': 'observed', 'codes': codes},
+                                        clock.now() + timedelta(minutes=1), clock.now)
+    assert result['status'] == 'observed' and result['authority'] == 0
+    assert [s['code'] for s in result['stocks']] == codes
+    assert [len(c) for c in client.calls] == [80, 3]
+    assert all(s['dwcjs'] == 0 for s in result['stocks'])
+    assert all(s['provider_trade_day'] is None for s in result['stocks'])
+    assert all(read['response_rows'] for read in result['reads'])
+
+
+@pytest.mark.parametrize('fault, status', [('missing', 'score_identity_mismatch'),
+    ('duplicate', 'score_identity_mismatch'), ('date', 'score_date_mismatch'),
+    ('late', 'late_response'), ('metric', 'missing_metrics')])
+def test_low_absorption_failures_remain_explicit_without_inventing_candidates(fault, status):
+    clock = Clock('09:32:00')
+    class Details:
+        def get_xiao_cao_index_v2(self, day, batch):
+            rows = [{'code': c, 'cjs': 1, 'xcjw': 200, 'isLow': 1, 'isBottom': 0,
+                     'trade': 2, 'openPctChangeRate': 0, 'tradeTimestamp': '09:32:00:000'} for c in batch]
+            if fault == 'missing': return []
+            if fault == 'duplicate': return rows * 2
+            if fault == 'date': rows[0]['tradeDate'] = PREV
+            if fault == 'metric': rows[0]['cjs'] = None
+            if fault == 'late': clock.sleep(61)
+            return rows
+    result = obs.observe_low_absorption(Details(), DAY, {'status': 'observed', 'codes': NEW},
+                                        clock.now() + timedelta(minutes=1), clock.now)
+    assert result['status'] == status
+
+
+@pytest.mark.parametrize('stamp, expected', [(None, 'missing'), ('bad', 'malformed'),
+    ('29:32:00:000', 'malformed'), ('09:33:00:000', 'future')])
+def test_low_absorption_quote_clock_gaps_are_not_complete_metrics(stamp, expected):
+    clock = Clock('09:32:00')
+    class Details:
+        def get_xiao_cao_index_v2(self, day, batch):
+            return [dict(code=NEW[0], cjs=1, xcjw=200, isLow=1, isBottom=0,
+                         trade=2, openPctChangeRate=0, tradeTimestamp=stamp)]
+    result = obs.observe_low_absorption(Details(), DAY, {'status': 'observed', 'codes': NEW},
+                                        clock.now() + timedelta(minutes=1), clock.now)
+    assert result['status'] == 'missing_quote_time'
+    assert result['stocks'][0]['tradeTimestamp'] == stamp
+    assert result['stocks'][0]['quote_time_status'] == expected
+    assert result['stocks'][0]['provider_trade_day'] is None
+    assert result['quote_time_gaps'] == [{'code': NEW[0], 'reason': expected}]
