@@ -67,8 +67,15 @@ Sector preferences need the existing canonical map proof. Never invent an openin
 threshold, a percentage from “轻仓”, or future market confirmation. Keep meaningful
 unresolved conditions explicitly. Prepare executable source-justified branches
 before09:20 using the existing policy_template and typed preference predicates.
+Use the optional analyst_judgment extension in opening preparation for explicit
+source-versus-analyst attribution across attention, comparison, sizing, waiting
+and exits. Qualitative sources need not supply a percentage: size is our bounded
+risk-budget judgment, not a numeric teacher claim. Preserve all unknowns with
+independently reviewed effect scope/disposition; unrelated/background conditions
+do not globally block a supported effect. Material affected conditions still do.
 Do not leave source reading/mapping work for the opening consumer. Unrepresentable
-conditions stay unresolved and cause prompt opening deferral; empty preferences
+conditions stay unresolved and defer their affected effects; legacy templates
+without the reviewed extension still defer globally. Empty preferences
 alone are not proof of a completed neutral judgment. The parent independently reviews synthesis
 and sets rolling_synthesis_reviewed=true plus existing coverage/source flags.
 

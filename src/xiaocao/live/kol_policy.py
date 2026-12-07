@@ -266,6 +266,15 @@ def _validate_pair(decision: dict, review: dict) -> tuple[datetime, datetime, da
                          and mapping["classification"] in {"exact", "conditional"}
                          and mapping["current_applicability"] == "supported" for mapping in mappings),
                      "MORNING_MODE_OVERRIDE_MAPPING_UNPROVEN")
+    if 'analyst_judgment' in decision:
+        from xiaocao.kol.analyst_judgment import validate_judgment, blocking_conditions
+        try:
+            validate_judgment(decision['analyst_judgment'], decision, report_ids=report_ids)
+            _require(not blocking_conditions(decision['analyst_judgment'], decision),
+                     'ANALYST_JUDGMENT_MATERIAL_UNRESOLVED')
+        except ValueError as exc:
+            raise KolPolicyError(str(exc)) from None
+        _require(review.get('analyst_judgment_reviewed') is True, 'ANALYST_JUDGMENT_REVIEW_REQUIRED')
     reviewed_at = _time(review.get("reviewed_at"))
     _require(as_of <= reviewed_at < until, "REVIEW_TIME_ORDER")
     return as_of, until, reviewed_at
@@ -589,6 +598,8 @@ def describe_judgment(snapshot: dict) -> dict:
         "evaluated_at": verified.get("evaluated_at"),
         "record_sha256": (verified.get("record") or {}).get("record_sha256"),
         "mode_mappings": (verified.get("record") or {}).get("decision", {}).get("mode_mappings"),
+        **({'analyst_judgment': verified['record']['decision']['analyst_judgment']}
+           if status == 'validated' and 'analyst_judgment' in verified['record']['decision'] else {}),
         "effect": {name: verified[name] for name in (
             "buy_scale", "skip_codes", "exit_codes", "xiaocao_mode_overrides")}
             | ({'selection_preferences': verified['selection_preferences']} if 'selection_preferences' in verified else {}),

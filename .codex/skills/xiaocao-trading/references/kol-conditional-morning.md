@@ -12,7 +12,7 @@ For v2,09:20 is a readiness target: valid late support is marked late_ready and
 checked once at original freeze without waiting for the source owner. Exact
 semantic-unit equality (viewpoints/evaluations/relation history) permits reuse
 across audit-only fingerprint drift; preserve both fingerprints and normal current
-source verification. Semantic change/unmatched/unknown conditions defer immediately.
+source verification. Semantic change/unmatched/material affected unknown conditions defer immediately.
 
 ## Source owner before the window
 
@@ -22,7 +22,11 @@ policy_template and typed selection_preferences. Express exact source-supported
 request predicates and candidate conditions; separate their invalidation. Current
 request predicates are only account_risk_status/account_deploy_factor/trade_date/
 actual session_phase. Candidate fields use the existing typed selector. Unknown
-breadth/private scores/mappings and unsupported position numbers remain unresolved.
+breadth/private scores/mappings remain unresolved. Qualitative views need no
+teacher allocation number: use analyst_judgment with our risk-budget reasoning,
+all five assessments and independently reviewed per-condition scope/disposition
+as specified in opening preparation. Preserve every unknown; only justified
+background/unrelated uncertainty may avoid blocking an unaffected effect.
 Do not invent thresholds, clear unknowns or promote COLD to obtain an effect.
 An explicit dated auction WAIT requires its existing restrictive-branch review
 and09:30 expiry. Preparation review grants no final policy authority.
@@ -31,9 +35,13 @@ and09:30 expiry. Preparation review grants no final policy authority.
 
 Code validates shared preparation/adoption, full source fingerprint/delta, original
 freeze/request hash and explicit predicates. No current analyst is preloaded or
-launched. Missing/changed/stale/unmatched/unresolved support returns a named
+launched. Missing/changed/stale/unmatched/materially unresolved support returns a named
 deferred receipt immediately; a known invalid independent policy remains blocked.
 No completed neutral judgment is inferred from empty preferences or fallback.
+An analyst_judgment draft requires fresh independent attribution/budget/effect
+review and analyst_judgment_reviewed=true before normal source verification and
+publication. An intentional supported neutral judgment is materialized and
+reviewed, not discarded as no-effect deferral.
 
 Read the one original dispatch path and follow its next_action:
 

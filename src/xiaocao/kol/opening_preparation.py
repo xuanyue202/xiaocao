@@ -203,6 +203,15 @@ def accept_preparation(input_path: Path, draft: dict, review: dict, dispatch: di
         validate_template(draft['policy_template'], reports)
         if review.get('policy_template_reviewed') is not True:
             raise ValueError('KOL_PREPARATION_POLICY_TEMPLATE_REVIEW_REQUIRED')
+        template = draft['policy_template']
+        if 'analyst_judgment' in template:
+            from .analyst_judgment import validate_judgment, verify_sources
+            validate_judgment(template['analyst_judgment'], {**template, 'selection_preferences': preferences},
+                              report_ids=set(template['source_report_ids']),
+                              unresolved=template['unresolved_semantic_conditions'])
+            verify_sources(template['analyst_judgment'], reports)
+            if review.get('analyst_judgment_reviewed') is not True:
+                raise ValueError('KOL_PREPARATION_ANALYST_REVIEW_REQUIRED')
         if draft['policy_template'].get('defer_if_no_effect') and review.get('deferred_overlay_reviewed') is not True:
             raise ValueError('KOL_PREPARATION_DEFERRED_OVERLAY_REVIEW_REQUIRED')
     for row in projection["active_viewpoints"]:

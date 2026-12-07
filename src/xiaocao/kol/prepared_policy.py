@@ -22,6 +22,14 @@ _TEMPLATE_FIELDS = _EFFECT_FIELDS | {'source_report_ids','request_conditions','u
 _FACT_FIELDS = {'account_risk_status', 'account_deploy_factor', 'session_phase', 'trade_date'}
 
 
+def _unresolved_effects(template: dict, preferences: list[dict]) -> list[str]:
+    judgment = template.get('analyst_judgment')
+    if judgment is None:
+        return template['unresolved_semantic_conditions']
+    from .analyst_judgment import blocking_conditions
+    return blocking_conditions(judgment, {**template, 'selection_preferences': preferences})
+
+
 def _require(ok: bool, reason: str) -> None:
     if not ok:
         raise SelectionError(reason)
@@ -43,7 +51,8 @@ def preview_risk(prepared: dict, *, trade_date: str, now: datetime) -> dict | No
     """Only explicit reviewed conditions observable without an account can preview risk."""
     template = prepared['draft'].get('policy_template')
     if (not template or prepared['review'].get('policy_template_reviewed') is not True
-            or template['unresolved_semantic_conditions']
+            or _unresolved_effects(template, prepared['draft'].get('selection_preferences', []))
+            or ('analyst_judgment' in template and prepared['review'].get('analyst_judgment_reviewed') is not True)
             or not conditions_hold(current_facts({'trade_date': trade_date}, now=now), template['request_conditions'])
             or (template['buy_scale'] == 1 and not template['skip_codes'])):
         return None
@@ -53,7 +62,7 @@ def preview_risk(prepared: dict, *, trade_date: str, now: datetime) -> dict | No
 
 
 def validate_template(template: dict, reports: dict[str, dict]) -> None:
-    _require(isinstance(template,dict) and set(template)-{'defer_if_no_effect'}==_TEMPLATE_FIELDS,
+    _require(isinstance(template,dict) and set(template)-{'defer_if_no_effect', 'analyst_judgment'}==_TEMPLATE_FIELDS,
              'PREPARED_POLICY_TEMPLATE_INVALID')
     _require('defer_if_no_effect' not in template or type(template['defer_if_no_effect']) is bool,
              'PREPARED_POLICY_DEFER_FLAG_INVALID')
@@ -103,6 +112,14 @@ def _bound_template(prepared: dict, packet: dict, request: dict, now: datetime) 
              'PREPARED_POLICY_NOT_REVIEWED')
     reports={r['report_id']:r for r in prepared['context']['reports']}
     validate_template(template,reports)
+    if 'analyst_judgment' in template:
+        from .analyst_judgment import validate_judgment
+        validate_judgment(template['analyst_judgment'],
+                          {**template, 'selection_preferences': prepared['draft'].get('selection_preferences', [])},
+                          report_ids=set(template['source_report_ids']),
+                          unresolved=template['unresolved_semantic_conditions'])
+        _require(prepared['review'].get('analyst_judgment_reviewed') is True,
+                 'PREPARED_POLICY_ANALYST_REVIEW_REQUIRED')
     source_matches = packet['source_fingerprint']==prepared['source_fingerprint']
     from xiaocao.live.morning_support import CURRENT_CONDITIONAL
     if request.get('judgment_mode') == CURRENT_CONDITIONAL:
@@ -161,6 +178,7 @@ def defer_no_effect(prepared: dict, packet: dict, request: dict, *, now: datetim
     """
     template,_,binding,preferences = _bound_template(prepared,packet,request,now)
     _require(template.get('defer_if_no_effect') is True
+             and 'analyst_judgment' not in template
              and prepared['review'].get('deferred_overlay_reviewed') is True,
              'PREPARED_DEFER_NOT_REVIEWED')
     _require(template['buy_scale']==1 and not template['skip_codes'] and not template['exit_codes']
@@ -185,7 +203,7 @@ def materialize(prepared: dict, packet: dict, request: dict, *, now: datetime) -
     from .trading_decision import _source
     started = perf_counter()
     template,reports,binding,preferences = _bound_template(prepared,packet,request,now)
-    _require(not template['unresolved_semantic_conditions'], 'PREPARED_POLICY_SEMANTIC_REVIEW_NEEDED')
+    _require(not _unresolved_effects(template, preferences), 'PREPARED_POLICY_SEMANTIC_REVIEW_NEEDED')
     ids=set(template['source_report_ids'])
     until=min(aware(prepared['draft']['valid_until']),aware(request['trade_date']+'T11:30:00+08:00'))
     if any(c['field']=='session_phase' and c['op']=='eq' and c['value']=='opening_auction'
@@ -196,6 +214,8 @@ def materialize(prepared: dict, packet: dict, request: dict, *, now: datetime) -
         'book':'B','runtime':request['runtime'],'as_of':now.astimezone(timezone.utc).isoformat().replace('+00:00','Z'),
         'valid_until':until.astimezone(timezone.utc).isoformat().replace('+00:00','Z'),
         **copy.deepcopy({key:template[key] for key in _EFFECT_FIELDS}),
+        **({'analyst_judgment': copy.deepcopy(template['analyst_judgment'])}
+           if 'analyst_judgment' in template else {}),
         'source_refs':[_source(reports[rid]) for rid in sorted(ids)],
         'selection_preferences':copy.deepcopy(preferences),'selection_binding':binding,
         'morning_request_sha256':request['request_sha256'],

@@ -93,6 +93,20 @@ and never satisfies formal decision publication by itself.
 
 ## Publish and consume
 
+Qualitative KOL views are usable without a teacher's numeric allocation. Separate
+exact source claims from your current judgment and our account risk budget. Assess
+attention, candidate comparison, trial sizing, reasons to wait/reconsider and exit
+thesis. Use the validated `analyst_judgment` extension documented in
+[opening preparation](kol-opening-preparation.md); bind real effects, not just
+commentary. Existing typed preferences, buy_scale/skip_codes and exit_codes drive
+selection, actual allocation and bounded exits. Choose size with explicit risk
+reasoning; never translate a word into an automatic percentage. Do not demand a
+teacher's exact number as a prerequisite. The independent reviewer must verify
+attribution, budget reasoning, all uncertainty scopes and effects, then explicitly
+set analyst_judgment_reviewed=true on the actual decision hash. Ordinary hard
+protections remain; no KOL thesis may suppress them. Pool-external exploration
+requires an independent authorized plan, not invented eligibility.
+
 The baseline draft uses `kol-trading-decision.v1` (see `kol_policy.py`): exact
 Book/runtime, UTC as-of/expiry, source refs, fresh current checks,
 rationale/invalidation conditions and only `buy_scale` 0..1, `skip_codes`,

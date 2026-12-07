@@ -87,6 +87,40 @@ semantic condition belongs in unresolved_semantic_conditions; an empty list
 must be justified by the analyst and independent parent, not assumed. Parent
 sets policy_template_reviewed=true after source/effect/condition review.
 Template acceptance grants no final decision review or publication authority.
+
+For qualitative-source decisions use optional `policy_template.analyst_judgment`
+(`kol-analyst-judgment.v1`, validated in `xiaocao.kol.analyst_judgment`). It contains:
+
+- source_claims: exact `{id, source_report_id, source_quote}` entries; quotations
+  are verified against cited reports both here and at final publication.
+- assessments: all five keys attention/comparison/sizing/waiting/exit, each with
+  `{judgment, source_claim_ids, evidence_refs}`. Waiting also requires a nonempty
+  reconsider_when list. These are analyst assessments of current evidence, not
+  fabricated teacher stock/size/exit instructions.
+- sizing: `{owner: "analyst", buy_scale, risk_budget_basis}`. The cap must equal
+  template buy_scale; derive it from our original account/batch risk budget,
+  uncertainty and fees/board-lot feasibility, not a teacher's precise percentage.
+  The existing allocator takes the minimum of this cap, baseline and account risk.
+- uncertainties: preserve each unresolved_semantic_conditions string in order as
+  `{condition, affected_axes, disposition, reason}`. affected_axes is a nonempty
+  list of the five assessment keys; disposition is background or blocks_effect.
+  Every exclusion needs independent semantic justification. A blocks_effect item
+  blocks any requested effect on its axes (selection/override: attention and
+  comparison; scale/skip: sizing and waiting; exit_codes: exit). Unrelated or
+  justified background uncertainty no longer disables the entire decision.
+- effects_sha256: `analyst_judgment.effects_sha256({**policy_template,
+  "selection_preferences": draft.selection_preferences})`, binding original
+  buy_scale, skip_codes, exit_codes, xiaocao_mode_overrides, mode_mappings and
+  selection_preferences. Absent optional effect lists default to []. Any change
+  needs a new hash and independent review. Do not hash the judgment itself.
+
+Parent preparation and final policy reviews each require
+analyst_judgment_reviewed=true. Materialization remains authority0/unapproved;
+legacy templates retain the global unresolved gate. This extension cannot use
+defer_if_no_effect to discard a reviewed, intentional neutral decision. No source
+number is required; new source semantics or unproved material conditions still
+defer. Exact typed predicates, original deadlines, eligibility and budgets remain.
+
 A source-justified auction WAIT may prepare buy_scale=0 under exact trade_date/
 session_phase predicates, with expiry no later than09:30. This is analyst-authored
 bounded risk judgment, not a permanent market gate. Retain later re-entry/follow-up

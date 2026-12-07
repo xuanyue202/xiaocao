@@ -251,6 +251,9 @@ def _validate_inputs(decision: dict, review: dict, context: dict, now: datetime,
         if fresh and decision.get('schema_version') == kol_policy.SELECTION_SCHEMA_VERSION:
             from .selection_evidence import verify_preference_sources
             verify_preference_sources(decision['selection_preferences'], reports, as_of=as_of)
+        if fresh and 'analyst_judgment' in decision:
+            from .analyst_judgment import verify_sources
+            verify_sources(decision['analyst_judgment'], reports)
         if fresh:
             _require(now < until, "decision_expired")
         return selected

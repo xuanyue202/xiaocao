@@ -1,6 +1,6 @@
 # 小草运营契约（Operating Contract, SSOT）
 
-**版本**：4.64
+**版本**：4.65
 **状态**：现行
 **适用范围**：所有 paper / 未来 real 的实盘环（live_recommend → paper_record → live_monitor → eod）与回测
 **关联实现**：`src/xiaocao/live/{safety,capital_keychain,foundersc_native_ax,foundersc_native_broker,trading_execution,book_b_live_lifecycle,book_b_live_intraday}.py`、`src/xiaocao/live/intelligence_policy.py`、`src/xiaocao/strategy/{mode_switch,trend_rules,kol_reference}.py`、`native/foundersc_ax_executor/`、`kronos_screen/scripts/{capture_signals,forward_eval,paper_record,settle_book_a,settle_book_t,decompose_pnl,quality_governor}.py`、`scripts/{book_b_live_morning,book_b_live_intraday,live_monitor,research_mode_switch_replay}.py`
@@ -402,7 +402,7 @@ KOL 断言、候选假设或报告升级为策略真值，也不替代永久参�
   展示 baseline→KOL 差异及回执；不等待 APP 账户或启动另一模型/生产者。
   缺失/过期/来源改变回原推荐并明示降级，预览不算正式政策采用。
   完整语义、政策形状与显式条件在盘前准备；当原 packet 的来源/观点无变化、所有可执行
-  条件已证实且没有未解决语义条件时，可确定性装配待审核 v3 草案，原父级仍须核验当前
+  条件已证实且没有影响本次效果的未解决语义条件时，可确定性装配待审核 v3 草案，原父级仍须核验当前
   事实、独立审核并经当前来源验证发布；准备审核不得冒充正式 review。需要新语义判断
   才进入原有 warm worker 分支，预算不够保留原门，不延长截止。
   若盘前父级另行批准 defer_if_no_effect，原来源/全量 delta 未变、当前条件满足，
@@ -411,6 +411,18 @@ KOL 断言、候选假设或报告升级为策略真值，也不替代永久参�
   判断完成、不发布政策、不覆盖既有效果；新来源或有可执行增量仍走原有评审。
   离线分别计量模型准备、数据就绪到推荐落盘及当前来源验证，验证选择不变量。
   无当时有效 v3/完整成交持有期和费用证据时，不把今天偏好回填历史或宣称收益改善。
+- 2026-12-07 用户明确：KOL 的价值须体现于关注方向、候选比较、试仓额度、等待理由与
+  退出判断。定性观点不必包含老师精确仓位；老师原话、分析者当前判断、账户风险预算
+  分别归属。`analyst_judgment` 可附于既有 v1/v2/v3 与条件模板，绑定所有实际效果及
+  五项判断、当前证据、精确来源引用、分析者自定 `buy_scale` 和风险预算理由。
+  不把“轻仓”自动翻译成固定数字，也不因缺老师数字而一概等待。仓位仍由既有整手分配器
+  及账户/现金/敞口上限裁定，缩放与风控取更严格上限；没有新增参数或资金权限。
+  模板保留每一项未解条件，由分析者逐项注明影响范围、阻断或背景理由，并经独立主审
+  `analyst_judgment_reviewed=true`。影响当前效果的重要未解条件继续阻断；与该效果无关的
+  条件不再全局阻断。旧模板保持原全局门。准备接受和正式发布均核验引用，最终 review
+  绑定具体 decision hash，不能复制准备审核。关注与比较只能进入既有 typed preferences，
+  等待需给出重评条件，退出只能进入既有可卖 lot 的受限退出。冻结池外机会须独立计划，
+  本接口不扩大 COLD/UNKNOWN、候选集合或买卖权限。
 - 普通买入仍须原 ★E/ACTIVE-PROVISIONAL；上述小草显式模式跟随是唯一例外，
   只生成带原状态、来源 report、decision hash 的消费派生行，不改写 freeze。
   两者都继续受板块/整手/资金、行情新鲜度、涨跌停可成交性及所有交易安全门。
@@ -991,6 +1003,7 @@ no-KOL三项纸盘挑战，共同风险与B退出，仅前向独立账本。原�
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 4.65 | 2026-12-07 | 用户明确KOL五项决策价值及分析者风险预算归属；新增可独立复核的analyst_judgment，按实际效果约束未解条件，保留旧模板、来源/请求、候选/资金及执行门。 |
 | 4.64 | 2026-11-13 | 早间KOL提前06:30执行已发布来源准备，来源采集保留07:30；实际5分钟派发、30分钟综合与15分钟独立审核受原09:20约束。新增原进程阶段证据、源变更检查点、故障隔离及精确worker终态，保留晚间/旧请求/交易门与单写者。 |
 | 4.63 | 2026-11-13 | 修复早晚来源准备被长采集串行拖迟；派发前验证次晨有效期，新条件优先v2在不延长原截止下接受有效迟到准备，完整语义相同的审计漂移不重复综合。Paper shadow移出业务依赖，零候选免价格等待；业务、支持、研究与会计证明分开。 |
 | 4.62 | 2026-11-11 | DAY 失效释放绑定原 submit claim 的首次 CLAIMED 原生回执，避免后续原生对账失败覆盖 template 而制造提交路径证明；旧 v2 保留历史读回，当前证明补充 submit_origin_bound。 |
