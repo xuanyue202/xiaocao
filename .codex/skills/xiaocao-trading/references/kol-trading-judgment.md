@@ -93,6 +93,18 @@ and never satisfies formal decision publication by itself.
 
 ## Publish and consume
 
+New conditional draft handoffs provide review_input_path/review_input_sha256.
+Use that source-bound current-review input, retaining all eligible semantics,
+actual request facts and complete cited bodies; the full archival context_path
+is still required by the deterministic publisher. Do not repeat unchanged
+longitudinal extraction in the opening model. Validate its exact decision,
+context, preparation and request hashes, preserve unloaded-source acknowledgement
+and any coverage discrepancy, and independently review attribution: a report
+publisher's analysis is not automatically teacher verbatim. Legacy packets keep
+their original review path. Trading source reads use one bounded HTTP attempt
+per outer attempt, with socket timeout clipped to the remaining original budget;
+the source writer's general retry policy is unchanged.
+
 Qualitative KOL views are usable without a teacher's numeric allocation. Separate
 exact source claims from your current judgment and our account risk budget. Assess
 attention, candidate comparison, trial sizing, reasons to wait/reconsider and exit

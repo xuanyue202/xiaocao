@@ -224,7 +224,14 @@ class ReadOnlyPublicationTransport:
                 try:
                     if self.client is None:
                         self.client = LiangHuiMcpClient.from_config()
-                    result_queue.put((True, self.client.call_tool(name, arguments)))
+                    if isinstance(self.client, LiangHuiMcpClient):
+                        budget = min(self.timeout_seconds, self.deadline-time.monotonic())
+                        if budget <= 0:
+                            raise TradingContextError('remote_read_budget_exhausted')
+                        value = self.client.call_tool_once(name, arguments, timeout_seconds=budget)
+                    else:
+                        value = self.client.call_tool(name, arguments)
+                    result_queue.put((True, value))
                 except Exception:
                     result_queue.put((False, None))
 

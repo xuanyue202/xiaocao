@@ -108,10 +108,14 @@ def _assemble_dispatch(request: dict, request_path: Path, *, now: datetime) -> P
             value.update(next_action='continue_original_baseline_deferred', deferred_overlay=deferred)
         else:
             candidate = materialize(prepared,packet,request,now=now)
+            from xiaocao.kol.decision_review_packet import build
+            review_input = build(prepared, packet, request, candidate['decision'])
+            review_input_path = write_artifact(request_path.parent,review_input,'.current-review-input.json')
             context_path = write_artifact(request_path.parent,prepared['context'],'.publication-context.json')
             decision_path = write_artifact(request_path.parent,candidate['decision'],'.decision.json')
             from .kol_policy import decision_sha256
             candidate.update(context_path=str(context_path),decision_path=str(decision_path),
+                review_input_path=str(review_input_path),review_input_sha256=review_input['review_input_sha256'],
                 decision_sha256=decision_sha256(candidate['decision']))
             candidate_path = write_artifact(request_path.parent,candidate,'.prepared-policy.json')
             value.update(next_action='independently_review_prepared_draft',

@@ -88,6 +88,14 @@ must be justified by the analyst and independent parent, not assumed. Parent
 sets policy_template_reviewed=true after source/effect/condition review.
 Template acceptance grants no final decision review or publication authority.
 
+Keep source attribution at its actual level: a published report can contain KOL
+quotations, attributed paraphrases and the publisher's own analysis. Do not label
+an arbitrary report paragraph as teacher verbatim. Coverage-limit prose retains
+its dated scope; avoid undated registry totals that become false on audit-only
+context drift. Current typed context counts, loaded/unloaded bodies and
+registry-only discovery limits are reported separately. Preserve discrepancies
+for independent review rather than silently rewriting an accepted preparation.
+
 For qualitative-source decisions use optional `policy_template.analyst_judgment`
 (`kol-analyst-judgment.v1`, validated in `xiaocao.kol.analyst_judgment`). It contains:
 

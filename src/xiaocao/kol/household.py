@@ -128,7 +128,7 @@ class LiangHuiMcpClient:
             raise DecisionError(f"invalid 亮灰 MCP config: {config_path}") from exc
         return cls(url, headers)
 
-    def _rpc(self, method: str, params: dict[str, Any]) -> Any:
+    def _rpc(self, method: str, params: dict[str, Any], *, timeout_seconds: float = 30) -> Any:
         body = json.dumps(
             {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
             ensure_ascii=False,
@@ -139,7 +139,7 @@ class LiangHuiMcpClient:
                     self.url,
                     data=body,
                     headers={"Content-Type": "application/json", **self.headers},
-                    timeout=30,
+                    timeout=timeout_seconds,
                 )
                 response.raise_for_status()
                 payload = response.json()
@@ -150,7 +150,7 @@ class LiangHuiMcpClient:
                     headers={"Content-Type": "application/json", **self.headers},
                     method="POST",
                 )
-                with self.opener(request, timeout=30) as response:
+                with self.opener(request, timeout=timeout_seconds) as response:
                     payload = json.loads(response.read().decode("utf-8"))
         except (
             OSError,
@@ -174,8 +174,10 @@ class LiangHuiMcpClient:
             )
         return payload.get("result")
 
-    def _tool(self, name: str, arguments: dict[str, Any]) -> Any:
-        result = self._rpc("tools/call", {"name": name, "arguments": arguments})
+    def _tool(self, name: str, arguments: dict[str, Any], *, timeout_seconds: float | None = None) -> Any:
+        params = {"name": name, "arguments": arguments}
+        result = (self._rpc("tools/call", params) if timeout_seconds is None else
+                  self._rpc("tools/call", params, timeout_seconds=timeout_seconds))
         structured = (
             result.get("structuredContent")
             if isinstance(result, dict)
@@ -187,6 +189,10 @@ class LiangHuiMcpClient:
             return json.loads(result["content"][0]["text"])
         except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
             raise DecisionError(f"亮灰 MCP returned invalid tool result: {name}") from exc
+
+    def call_tool_once(self, name: str, arguments: dict[str, Any], *, timeout_seconds: float) -> Any:
+        """Trading read budget owns retries and the socket timeout, not this client."""
+        return self._tool(name, arguments, timeout_seconds=timeout_seconds)
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
         """Public small-tool seam used by the durable publication ledger."""

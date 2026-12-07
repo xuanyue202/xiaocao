@@ -55,9 +55,18 @@ feedback write leaves the original cutoff protection in force; no budget resets.
 
 Read the one original dispatch path and follow its next_action:
 
-- `independently_review_prepared_draft`: read the exact decision_path and
-  context_path from prepared_policy_path, verify their bound hashes and current
-  request facts. Independently review that actual draft now using the normal
+- `independently_review_prepared_draft`: use the exact review_input_path from
+  prepared_policy_path for current model review. Verify review_input_sha256,
+  decision/context/preparation/request bindings and current facts. It contains
+  the exact decision, complete eligible projection, relevant prepared conclusions,
+  preserved uncertainties/coverage, every cited full report body and unloaded-ID
+  acknowledgements. The full context_path stays separate for deterministic
+  publisher verification; do not blindly load its unrelated historical records
+  into the opening model. Legacy candidates without this artifact retain their
+  original decision/context reading path. A published report's analysis or
+  paraphrase is not automatically teacher verbatim; keep attribution levels and
+  dated narrative coverage separate from machine context counts. Independently
+  review that actual draft now using the normal
   [trading judgment](kol-trading-judgment.md) review schema. Reject or defer if its
   semantics/effects/conditions are unsupported. Preparation review cannot be
   copied as final approval. Publish through the existing
