@@ -43,6 +43,16 @@ review and analyst_judgment_reviewed=true before normal source verification and
 publication. An intentional supported neutral judgment is materialized and
 reviewed, not discarded as no-effect deferral.
 
+The producer uses the same effect-scoped uncertainty and observable request
+predicates for its authority0 preview; it cannot presume account facts. Opening
+dispatch routes attributed judgments directly to materialization rather than
+rechecking an impossible no-effect deferral. A failed current publication emits
+one immutable request-bound support_outcomes receipt. APP/Paper read it after
+checking independently valid policy, stop the optional wait and retain the
+original baseline/risk/execution gates. It is not a completed neutral judgment,
+policy failure proof, order outcome or permission to retry publication. A failed
+feedback write leaves the original cutoff protection in force; no budget resets.
+
 Read the one original dispatch path and follow its next_action:
 
 - `independently_review_prepared_draft`: read the exact decision_path and

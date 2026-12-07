@@ -277,6 +277,8 @@ class PaperKolReview:
             "decision_sha256": (policy or {}).get("decision_sha256")}
         if getattr(self,'deferred_overlay',None) is not None:
             value['deferred_overlay']=self.deferred_overlay
+        if getattr(self, 'support_outcome', None) is not None:
+            value['support_outcome'] = self.support_outcome
         self.receipt = {**value, "receipt_sha256": kol_policy.decision_sha256(value)}
         write_once(self.path, self.receipt)
 
@@ -292,6 +294,9 @@ class PaperKolReview:
             self._finish("timed_out", "PAPER_KOL_ORIGINAL_CUTOFF")
             return True
         policy = kol_policy.load_decision(self.root / "output/live/kol_policy/decisions", "B", "paper", now)
+        if policy['status'] == 'blocked':
+            self._finish('blocked', policy['reason'])
+            return True
         if policy["status"] == "validated":
             record = policy["record"]
             old = preparation.aware(record["decision"]["as_of"]) < self.started
@@ -303,6 +308,15 @@ class PaperKolReview:
                     return True
                 self._finish("validated", "REUSED_VALID_POLICY" if old else "PAPER_KOL_CURRENT_REQUEST_COMPLETED", policy)
                 return True
+        from .morning_support_outcome import read_outcome
+        try:
+            outcome = read_outcome(self.root / 'output/live/kol_policy/decisions', self.request, now=now)
+        except (OSError, ValueError, KeyError, TypeError):
+            outcome = None
+        if outcome is not None:
+            self.support_outcome = outcome
+            self._finish('deferred', outcome['reason'])
+            return True
         return False
 
 

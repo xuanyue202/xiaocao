@@ -299,7 +299,8 @@ def _review_rendezvous(request: dict, *, now=None, sleep=None, monotonic=None,
                        poll_seconds: float = 1.0) -> dict:
     """Expose one read-only request and wait for independently published policy.
 
-    The parent performs full-source reasoning/review while this process waits.
+    Source reasoning is prepared before freeze. The parent reviews that bound
+    draft against current facts and verifies cited sources while this process waits.
     This consumer never invokes a model, publishes a decision, or touches keys.
     The existing entry deadline and two-minute wait budget apply.
     Neither backdates a late read; 09:30 is not a preparation cutoff.
@@ -353,6 +354,7 @@ def _review_rendezvous(request: dict, *, now=None, sleep=None, monotonic=None,
     _emit_json(notice)
     latest: dict = {}
     deferred_overlay = None
+    support_outcome = None
     if dispatch_path:
         try:
             from xiaocao.live.morning_dispatch import read_deferred_overlay
@@ -375,6 +377,15 @@ def _review_rendezvous(request: dict, *, now=None, sleep=None, monotonic=None,
             as_of = datetime.fromisoformat(latest["record"]["decision"]["as_of"].replace("Z", "+00:00"))
             status = "validated"
             reason = "LIVE_REVIEW_REUSED_VALIDATED_POLICY" if as_of < requested else "LIVE_REVIEW_NEW_VALIDATED_POLICY"
+            break
+        from xiaocao.live.morning_support_outcome import read_outcome
+        try:
+            outcome = read_outcome(Path(payload['policy_root']), artifact, now=current)
+        except (OSError, ValueError, KeyError, TypeError):
+            outcome = None
+        if outcome is not None:
+            support_outcome = outcome
+            status, reason = 'deferred', outcome['reason']
             break
         if deferred_overlay is not None:
             status, reason = 'deferred', deferred_overlay['reason']
@@ -403,6 +414,9 @@ def _review_rendezvous(request: dict, *, now=None, sleep=None, monotonic=None,
     if deferred_overlay is not None:
         receipt['deferred_overlay'] = deferred_overlay
         receipt['fallback'] = deferred_overlay['fallback']
+    if support_outcome is not None:
+        receipt['support_outcome'] = support_outcome
+        receipt['fallback'] = support_outcome['fallback']
     receipt["receipt_sha256"] = digest(receipt)
     _write_review_immutable(receipt_path, receipt)
     return receipt

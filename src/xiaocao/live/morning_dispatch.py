@@ -96,10 +96,14 @@ def _assemble_dispatch(request: dict, request_path: Path, *, now: datetime) -> P
         from xiaocao.kol.opening_preparation import read_preparation, write_artifact
         from xiaocao.kol.prepared_policy import materialize, defer_no_effect
         prepared = read_preparation(Path(packet['preparation_path']), now=now)
-        try:
-            deferred = defer_no_effect(prepared,packet,request,now=now)
-        except ValueError:
-            deferred = None
+        deferred = None
+        # An attributed judgment is intentionally ineligible for no-effect
+        # deferral. Do not repeat full semantic binding before materialization.
+        if 'analyst_judgment' not in prepared['draft'].get('policy_template', {}):
+            try:
+                deferred = defer_no_effect(prepared,packet,request,now=now)
+            except ValueError:
+                deferred = None
         if deferred is not None:
             value.update(next_action='continue_original_baseline_deferred', deferred_overlay=deferred)
         else:

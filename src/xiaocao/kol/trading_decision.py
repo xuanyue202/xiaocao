@@ -456,9 +456,18 @@ def publish_trading_decision(root: Path, decision: dict, review: dict, context: 
                 **({"publication_deadline":deadline, "clock":clock,
                     "monotonic_deadline":monotonic_deadline} if deadline is not None else {}))
             return _publish_receipt(receipt, proof)
-    except TradingDecisionError:
-        raise
-    except Exception:
+    except Exception as exc:
+        if morning_request is not None:
+            try:
+                from xiaocao.live.morning_support_outcome import publication_failed
+                publication_failed(Path(root).absolute() / POLICY_PATH / 'decisions', morning_request,
+                                   decision, now=_time(clock()))
+            except Exception:
+                # Optional feedback never replaces the original error or
+                # bypasses the existing absolute consumer deadline.
+                pass
+        if isinstance(exc, TradingDecisionError):
+            raise
         raise TradingDecisionError("publish_validation_or_durability_failed") from None
 
 

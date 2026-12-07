@@ -22,7 +22,7 @@ _TEMPLATE_FIELDS = _EFFECT_FIELDS | {'source_report_ids','request_conditions','u
 _FACT_FIELDS = {'account_risk_status', 'account_deploy_factor', 'session_phase', 'trade_date'}
 
 
-def _unresolved_effects(template: dict, preferences: list[dict]) -> list[str]:
+def unresolved_effects(template: dict, preferences: list[dict]) -> list[str]:
     judgment = template.get('analyst_judgment')
     if judgment is None:
         return template['unresolved_semantic_conditions']
@@ -47,13 +47,21 @@ def current_facts(request: dict, *, now: datetime) -> dict:
             'account_risk_status': risk.get('status'), 'account_deploy_factor': risk.get('deploy_factor')}
 
 
+def preview_conditions_hold(prepared: dict, *, trade_date: str, now: datetime) -> bool:
+    """A producer has no account facts; never presume its template predicates."""
+    template = prepared['draft'].get('policy_template')
+    if template is None:
+        return True  # Legacy preference-only preparation has no template gate.
+    return (prepared['review'].get('policy_template_reviewed') is True
+            and not unresolved_effects(template, prepared['draft'].get('selection_preferences', []))
+            and ('analyst_judgment' not in template or prepared['review'].get('analyst_judgment_reviewed') is True)
+            and conditions_hold(current_facts({'trade_date': trade_date}, now=now), template['request_conditions']))
+
+
 def preview_risk(prepared: dict, *, trade_date: str, now: datetime) -> dict | None:
     """Only explicit reviewed conditions observable without an account can preview risk."""
     template = prepared['draft'].get('policy_template')
-    if (not template or prepared['review'].get('policy_template_reviewed') is not True
-            or _unresolved_effects(template, prepared['draft'].get('selection_preferences', []))
-            or ('analyst_judgment' in template and prepared['review'].get('analyst_judgment_reviewed') is not True)
-            or not conditions_hold(current_facts({'trade_date': trade_date}, now=now), template['request_conditions'])
+    if (not template or not preview_conditions_hold(prepared, trade_date=trade_date, now=now)
             or (template['buy_scale'] == 1 and not template['skip_codes'])):
         return None
     return {'buy_scale': template['buy_scale'], 'skip_codes': template['skip_codes'],
@@ -203,7 +211,7 @@ def materialize(prepared: dict, packet: dict, request: dict, *, now: datetime) -
     from .trading_decision import _source
     started = perf_counter()
     template,reports,binding,preferences = _bound_template(prepared,packet,request,now)
-    _require(not _unresolved_effects(template, preferences), 'PREPARED_POLICY_SEMANTIC_REVIEW_NEEDED')
+    _require(not unresolved_effects(template, preferences), 'PREPARED_POLICY_SEMANTIC_REVIEW_NEEDED')
     ids=set(template['source_report_ids'])
     until=min(aware(prepared['draft']['valid_until']),aware(request['trade_date']+'T11:30:00+08:00'))
     if any(c['field']=='session_phase' and c['op']=='eq' and c['value']=='opening_auction'

@@ -115,11 +115,13 @@ def preview(rows: list[dict], freeze: dict, *, root: Path, now: datetime,
                     result['audit_fingerprint_changed'] = True
                 else:
                     result['current_source_head'] = 'fingerprint_matched'
-            executable = (any(item['applicability']=='supported' for item in preferences)
-                          and not (rolling and result['unresolved_semantic_conditions']))
-            from .prepared_policy import preview_risk
+            from .prepared_policy import preview_risk, preview_conditions_hold, unresolved_effects
+            template = prepared['draft'].get('policy_template')
+            blocked = unresolved_effects(template, preferences) if template else []
+            conditions_proven = preview_conditions_hold(prepared, trade_date=freeze['market_date'], now=now)
+            executable = (any(item['applicability']=='supported' for item in preferences) and conditions_proven)
             risk = preview_risk(prepared, trade_date=freeze['market_date'], now=now) if rolling else None
-            if (preferences and (executable or not rolling)) or risk is not None:
+            if (preferences and executable) or risk is not None:
                 if not rolling:
                     current = fingerprint_reader(root, now, freeze['market_date'])
                     fingerprint = current['source_fingerprint'] if isinstance(current, dict) else current
@@ -144,10 +146,11 @@ def preview(rows: list[dict], freeze: dict, *, root: Path, now: datetime,
                         current_applicability='explicit_prepared_conditions_satisfied')
             else:
                 result['reason'] = ('CONDITIONAL_PLAN_NOT_EXECUTABLE' if rolling and
-                    result['unresolved_semantic_conditions'] else 'PREPARATION_NO_SELECTION_PREFERENCE')
+                    (blocked or not conditions_proven) else 'PREPARATION_NO_SELECTION_PREFERENCE')
                 if rolling:
-                    if result['unresolved_semantic_conditions']:
-                        result['current_applicability'] = 'deferred_unresolved_conditions'
+                    if blocked or not conditions_proven:
+                        result['current_applicability'] = ('deferred_unresolved_conditions' if blocked
+                                                         else 'deferred_unproved_request_conditions')
                     # Complete observable unchanged comparison; this is not
                     # source revalidation or a completed neutral judgment.
                     result['selection'] = select_candidates(rows, [], trade_date=freeze['market_date'],
