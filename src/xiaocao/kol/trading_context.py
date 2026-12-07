@@ -438,19 +438,25 @@ def build_trading_context(
     if directory.resolve() != directory:
         raise TradingContextError("cache_directory_symlink_forbidden")
     directory.mkdir(parents=True, exist_ok=True)
-    # Serialise only this consumer's cache; never take a PublicationLedger lock.
+    # Only network/refresh builds mutate cache generations. Explicit cache-only
+    # reads use atomic files verified against the registry snapshot; APP/Paper
+    # must not spuriously disable each other's support through a writer lock.
     lock_path = directory / ".lock"
     if lock_path.is_symlink():
         raise TradingContextError("cache_directory_symlink_forbidden")
+    def assemble():
+        return _build_locked(root, directory, cutoff, ledger_paths, report_ids, read_report_ids,
+                             registered_authors, latest_per_author, include_report_bodies, refresh,
+                             max_cache_age_seconds, history_max_cache_age_seconds, client, timeout_seconds,
+                             retries, max_read_calls, total_timeout_seconds, clock, horizon, decision_sources)
+    if read_report_ids is not None and len(read_report_ids) == 0 and not refresh:
+        return assemble()
     with lock_path.open("a+", encoding="utf-8") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise TradingContextError("context_cache_busy") from None
-        return _build_locked(root, directory, cutoff, ledger_paths, report_ids, read_report_ids,
-                             registered_authors, latest_per_author, include_report_bodies, refresh,
-                             max_cache_age_seconds, history_max_cache_age_seconds, client, timeout_seconds,
-                             retries, max_read_calls, total_timeout_seconds, clock, horizon, decision_sources)
+        return assemble()
 
 
 def _build_locked(root, directory, cutoff, ledger_paths, report_ids, read_report_ids,
@@ -458,6 +464,11 @@ def _build_locked(root, directory, cutoff, ledger_paths, report_ids, read_report
                   max_cache_age_seconds, history_max_cache_age_seconds,
                   client, timeout_seconds, retries, max_read_calls, total_timeout_seconds, clock, horizon,
                   decision_sources=False):
+    """Refresh under the cache lock, or read an explicit empty-network snapshot.
+
+    With an empty read scope, no branch may write mutable .cache.json files.
+    Derived context/body artifacts are content-addressed and atomically written.
+    """
     registry, issues, ledgers = _registry(root, ledger_paths)
     read_scope = None if read_report_ids is None else set(read_report_ids)
     if not registry:

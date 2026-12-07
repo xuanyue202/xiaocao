@@ -43,7 +43,9 @@ pending counts and exact original freeze. Only intelligence on-mode waits for
 same-batch completion under its original budget. Intelligence on still needs same-batch support.
 On paper_kol_review_requested read the one original dispatch artifact.
 For conditional_first_v2, independently_review_prepared_draft means immediately
-review its exact unapproved decision/context and actual current facts, then normal
+review its exact unapproved decision/current facts through review_input_path when
+provided; full context_path remains for deterministic publication, with the
+original path retained for legacy packets. Then normal
 source verification and runtime=paper publication. continue_original_baseline_deferred
 means preserve named uncertainty, skip model/publication and continue original
 writer under independently valid policy/baseline gates. Missing/changed/unresolved
@@ -58,6 +60,12 @@ Paper B and T wait/run independently in original supervisor; T's fill wait is
 outside ledger lock, all formal writes reload/serialize under shared lock.
 A failed terminal producer/no bundle fails B but does not cancel independent T.
 No APP run is started or awaited. Source/code damage never becomes a normal no-buy.
+
+APP and Paper share the accepted source preparation and original producer freeze,
+not account facts, final decisions or trading outcomes. Explicit cache-only reads
+use hash-verified atomic files without the mutable cache writer lock, so the two
+readers do not spuriously degrade each other. Refresh/network builds keep their
+exclusive cache lock. Corrupt, stale, future or missing data remains a named gap.
 
 Paper B cost is Contract §5 verified09:30–09:31 HIGH, intentionally adverse,
 not VWAP/min(limit)/day-HIGH/point maximum. Original boundary capture occurs

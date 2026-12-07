@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Daily xiaocao paper-trade + data-accumulation automation (the compounding flywheel).
 #   auto_daily.sh morning-prerecommend # ~09:10 prewake / 09:25:01 business: recommend + freeze review queue, then exit for prompt delivery
-#   auto_daily.sh morning-execute      # ~09:25: consume frozen artifacts + review rendezvous + paper-record
+#   auto_daily.sh morning-execute      # 09:10 readiness / 09:25:01 frozen artifacts + bounded review + paper-record
 #   auto_daily.sh morning              # manual compatibility: run both stages in one shell
 #   auto_daily.sh eod        # 15:03 prewake / 15:10 business (after close): tick capture + forward A/B/F + monitor + settle + digest->WeCom + pipeline health
 #   auto_daily.sh optimize   # ~weekly (trading Fri): capability flywheel — judge short-line + trend pipelines and record to the ledger
@@ -47,7 +47,7 @@ log() { export XIAOCAO_DAILY_STAGE="$*"; echo "[$(date '+%F %T')] $*" | tee -a "
 run_book_b_morning() {
   local FREEZE_STATUS FREEZE_EXIT REVIEW_RENDEZVOUS FREEZE_RECEIPT
   FREEZE_RECEIPT="output/live/morning_consumers/paper-${TODAY}.json"
-  log "prepare current-only KOL analyst from accepted shared source (no source synthesis)"
+  log "check accepted shared KOL conditional preparation (cache-only; no current worker)"
   run_python scripts/kol_current_review.py paper-prepare --root "$ROOT" || true
   log "morning execute: wait for dated frozen recommendation + review queue (never rerun live_recommend)"
   FREEZE_STATUS="$(run_python scripts/wait_for_morning_freeze.py --date "$TODAY" --snapshot-path "output/live/book_b_live_freeze_${TODAY}.jsonl" --receipt-path "$FREEZE_RECEIPT" --timeout-sec "${XIAOCAO_MORNING_FREEZE_TIMEOUT_SEC:--1}" --poll-sec 2 2>&1)"

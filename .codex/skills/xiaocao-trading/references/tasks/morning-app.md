@@ -83,8 +83,9 @@ its early/evening slot; only current applicability/delta is new at freeze.
 New requests bind judgment_mode=conditional_first_v2. No current-worker preload
 or post-freeze semantic dispatch. Follow [conditional-first morning](../kol-conditional-morning.md).
 On dispatch_path read that one artifact. independently_review_prepared_draft:
-immediately review its exact unapproved decision, current facts and prepared
-context; normal current-source verification and request-bound publication remain
+immediately review its exact unapproved decision/current facts through the bound
+review_input_path when provided. The full context_path stays for deterministic
+publication; legacy packets retain their original read path. Normal current-source verification and request-bound publication remain
 mandatory. continue_original_baseline_deferred: retain named unknowns, continue
 independently valid policy/baseline, no model or neutral publication. Missing,
 changed or unrepresentable conditions degrade immediately. Finish ASAP, within
@@ -92,6 +93,12 @@ original max120 seconds and hard09:27:30; never backdate or use late output.
 Existing legacy warmup/request artifacts retain original09:27 and exact handler,
 with no second dispatch or budget reset. Policy completion/reuse, degradation,
 actual account allocation and order/fill proof remain separate.
+
+APP and Paper reuse the same independently accepted source preparation and
+original producer freeze, but bind separate owner/account/request/policy receipts.
+Explicit cache-only projection reads do not take the mutable cache writer lock;
+they verify atomic files and preserve missing/corrupt/stale/future-data gaps.
+Neither consumer waits for the other. Real cache refreshes remain exclusive.
 
 Consume only original committed morning bundle via shared validation. On source/
 bundle events follow the exact owner/request path in automation-morning.md;
