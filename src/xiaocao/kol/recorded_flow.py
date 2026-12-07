@@ -12,16 +12,17 @@ from .enrichment_types import EnrichmentError, EnrichmentDiagnosticError
 from .catalogue_source import validate_catalogue_item
 from .human_playback import enable_capture_listener_pac
 from .recorded_recovery import bind_recorded_recovery, collect_recorded_proof
+from .recorded_navigation import NavigationPolicyDenied, prepare_recent_course_list
 from .replay_catalog import (
     ReplayCatalogConfig, ReplayCatalogError, catalogue_navigation_peer,
     inspect_original, verify_original,
 )
 
 RECORDED_BROWSER_INSTRUCTIONS = (
-    '先打开course_url课程列表；如既有授权课程的预览提示先加入学习，点击当前页面可见的“加入学习”一次并读回结果。'
+    '进入course_url课程列表；若已在该列表则沿用当前页面。如既有授权课程的预览提示先加入学习，点击当前页面可见的“加入学习”一次并读回结果。'
     '若进入小鹅通/eLink账号登录页，立即返回account_login_required，让用户本人登录；'
     '登录后返回同一课程列表。按钮或布局变化时检查当前页面并按正常课程导航，'
-    '只选择recording.title对应的精确日期录像；核对v_资源和有限时长，捕获实际HTTP后离开播放器。'
+    '近期录像可在课程目录使用“排序→倒序”，只选择recording.title对应的精确日期录像；核对v_资源和有限时长，捕获实际HTTP后离开播放器。'
     'recording_url只用于校验目标；登录、协议、付款及实际报名决定由用户处理。'
     '不要操作微信或打开直播间，不导出票据。'
 )
@@ -184,11 +185,18 @@ def _observe_recording(sub,item,config,recording,now,*,recording_parts=None):
         if recording_parts:
             claim['recording_parts']=recording_parts
         with claim_path.open('x') as f:json.dump(claim,f);f.write('\n')
+    try:
+        navigation = prepare_recent_course_list(config.learning_url)
+    except NavigationPolicyDenied as exc:
+        raise EnrichmentDiagnosticError(
+            'recorded course browser operation denied', category='authorization_error',
+            code='browser_security_policy_denied', stage='recorded_course_authorization') from exc
     request=dict(event='daily_browser_input_required',adapter='xiaocao_wechat_live',
         action='observe_authorized_recorded_course',subscription_id=identity,capture_job_id=capture_id,
         recording=recording,observation_receipt_path=str(claim_path),
         course_url=config.learning_url,
         recording_entry='catalogue_row',
+        catalogue_navigation_status=navigation,
         recording_url=f"{config.origin}/p/course/video/{recording['resource_id']}?"+urlencode(dict(product_id=config.course_id,course_id=config.course_id)),
         instructions=RECORDED_BROWSER_INSTRUCTIONS,
         required_response=dict(action='observe_authorized_recorded_course',subscription_id=identity,

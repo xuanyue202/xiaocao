@@ -1647,6 +1647,7 @@ def test_repair_validation_accepts_xiaocao_wechat_source_profile(
         "tests/test_kol_xiaocao_wechat.py",
         "tests/test_kol_writer_progress.py",
         "tests/test_kol_recorded_recovery.py",
+        "tests/test_recorded_navigation.py",
         "tests/test_kol_recorded_terminal_repair.py",
         "tests/test_kol_replay_catalog.py",
         "-q",

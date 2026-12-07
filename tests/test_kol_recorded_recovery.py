@@ -443,6 +443,7 @@ def _recorded_sub(recorded,monkeypatch,now):
             player_duration_seconds=2310.761,player_left=True),
         clock=lambda:datetime.fromisoformat(now))
     monkeypatch.setattr(flow,'enable_capture_listener_pac',lambda:None)
+    monkeypatch.setattr(flow,'prepare_recent_course_list',lambda _url:'descending_list_observed')
     driver.prepare_human_playback=lambda *a:None
     monkeypatch.setattr(flow,'inspect_original',lambda *a,**k:dict(recording=proof['recording']))
     return flow,sub,item
@@ -477,9 +478,23 @@ def test_catalog_first_flow_binds_same_capture_using_normal_recorded_browser(rec
         f'{ORIGIN}/p/course/ecourse/{COURSE}'
         f'?app_id={APP}&sub_course_list_mode=0')
     assert requests[0]['recording_entry']=='catalogue_row'
+    assert requests[0]['catalogue_navigation_status']=='descending_list_observed'
     assert result['status']=='playback_activated' and result['capture_job_id']==CAPTURE
     assert result['playback_surface']=='authorized_recorded_course_web'
     assert result.get('human_confirmed_source_identity') is None
+
+
+def test_catalogue_sort_policy_denial_stops_before_agent_or_playback(recorded, monkeypatch):
+    flow,sub,item=_recorded_sub(recorded,monkeypatch,'2026-11-04T15:09:59+08:00')
+    def denied(_url):
+        raise flow.NavigationPolicyDenied('denied')
+    monkeypatch.setattr(flow,'prepare_recent_course_list',denied)
+    sub.browser_exchange=lambda _:pytest.fail('denied site operation must not be retried')
+    with pytest.raises(EnrichmentDiagnosticError) as captured:
+        flow.check_recorded_playback(sub,sub._load(),item,reason='initial')
+    assert captured.value.diagnostic_code=='browser_security_policy_denied'
+    current=sub.capture_driver._service(IDENTITY).capture_store.latest(CAPTURE)
+    assert current['job_id']==CAPTURE and current['status']=='awaiting_capture'
 
 
 def test_catalog_first_flow_reports_account_login_without_waiting_for_timeout(
