@@ -112,9 +112,25 @@ def collect_recorded_proof(subscription_dir, identity, capture_id, candidate_id,
     preopen_start = '' if source else verified_preopen_anchor(item, originals)
     if source:
         expected = {key: source[key] for key in ('title', 'resource_id', 'duration_seconds', 'course_id')}
-        recordings = [row for row in rows if row == expected]
-        if len(recordings) != 1 or sum(row['resource_id'] == source['resource_id'] for row in rows) != 1:
+        matches = [row for row in rows if row['resource_id'] == source['resource_id']]
+        if len(matches) != 1:
             raise EnrichmentError('entitled catalogue resource differs from discovery')
+        row = matches[0]
+        if row != expected:
+            # The merchant can shorten the catalogue label while retaining the
+            # full timestamped file name. Accept only that exact normal form,
+            # bound to the same resource, course, length and current detail.
+            short = _course_title_key(str(row.get('title') or ''))
+            full = _course_title_key(str(source['title']))
+            detail_name = _course_title_key(str(detail_info.get('file_name') or ''))
+            if (not short or detail_name != full
+                or not re.fullmatch(re.escape(short) + r'YJ\(\d+\)-20\d{2}-\d{2}-\d{2}\d{2}:\d{2}:\d{2}',
+                                    full, re.IGNORECASE)
+                or any(row[key] != expected[key] for key in ('resource_id', 'course_id', 'duration_seconds'))):
+                raise EnrichmentError('entitled catalogue resource differs from discovery')
+        # Retain the original source title in the immutable proof; the fresh
+        # entitled list is retained separately as hashed catalogue evidence.
+        recordings = [expected]
     else:
         recordings = select_original_recordings(rows,item,preopen_start_at=preopen_start)
     selected = next((row for row in recordings if row['resource_id'] == claim['resource_id']), None)

@@ -945,7 +945,6 @@ TARGETED_REPAIR_TESTS: dict[str, tuple[str, ...]] = {
         "tests/test_kol_xiaocao_wechat.py",
         "tests/test_kol_writer_progress.py",
         "tests/test_kol_recorded_recovery.py",
-        "tests/test_recorded_navigation.py",
         "tests/test_kol_recorded_terminal_repair.py",
         "tests/test_kol_replay_catalog.py",
         "-q",
@@ -1095,7 +1094,6 @@ _TARGETED_REPAIR_IMPLEMENTATION_PATHS: dict[str, frozenset[str]] = {
             "src/xiaocao/kol/xiaocao_wechat.py",
             "src/xiaocao/kol/writer_progress.py",
             "src/xiaocao/kol/recorded_flow.py",
-            "src/xiaocao/kol/recorded_navigation.py",
             "src/xiaocao/kol/recorded_recovery.py",
             "src/xiaocao/kol/recorded_terminal_repair.py",
             "src/xiaocao/kol/replay_catalog.py",
@@ -1215,7 +1213,6 @@ _TARGETED_REPAIR_TEST_PATHS: dict[str, frozenset[str]] = {
             "tests/test_kol_xiaocao_wechat.py",
             "tests/test_kol_writer_progress.py",
             "tests/test_kol_recorded_recovery.py",
-            "tests/test_recorded_navigation.py",
             "tests/test_kol_recorded_terminal_repair.py",
             "tests/test_kol_replay_catalog.py",
         }

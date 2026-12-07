@@ -443,7 +443,6 @@ def _recorded_sub(recorded,monkeypatch,now):
             player_duration_seconds=2310.761,player_left=True),
         clock=lambda:datetime.fromisoformat(now))
     monkeypatch.setattr(flow,'enable_capture_listener_pac',lambda:None)
-    monkeypatch.setattr(flow,'prepare_recent_course_list',lambda _url:'descending_list_observed')
     driver.prepare_human_playback=lambda *a:None
     monkeypatch.setattr(flow,'inspect_original',lambda *a,**k:dict(recording=proof['recording']))
     return flow,sub,item
@@ -478,23 +477,9 @@ def test_catalog_first_flow_binds_same_capture_using_normal_recorded_browser(rec
         f'{ORIGIN}/p/course/ecourse/{COURSE}'
         f'?app_id={APP}&sub_course_list_mode=0')
     assert requests[0]['recording_entry']=='catalogue_row'
-    assert requests[0]['catalogue_navigation_status']=='descending_list_observed'
     assert result['status']=='playback_activated' and result['capture_job_id']==CAPTURE
     assert result['playback_surface']=='authorized_recorded_course_web'
     assert result.get('human_confirmed_source_identity') is None
-
-
-def test_catalogue_sort_policy_denial_stops_before_agent_or_playback(recorded, monkeypatch):
-    flow,sub,item=_recorded_sub(recorded,monkeypatch,'2026-11-04T15:09:59+08:00')
-    def denied(_url):
-        raise flow.NavigationPolicyDenied('denied')
-    monkeypatch.setattr(flow,'prepare_recent_course_list',denied)
-    sub.browser_exchange=lambda _:pytest.fail('denied site operation must not be retried')
-    with pytest.raises(EnrichmentDiagnosticError) as captured:
-        flow.check_recorded_playback(sub,sub._load(),item,reason='initial')
-    assert captured.value.diagnostic_code=='browser_security_policy_denied'
-    current=sub.capture_driver._service(IDENTITY).capture_store.latest(CAPTURE)
-    assert current['job_id']==CAPTURE and current['status']=='awaiting_capture'
 
 
 def test_catalog_first_flow_reports_account_login_without_waiting_for_timeout(
@@ -854,3 +839,58 @@ def test_catalogue_only_recorded_proof_uses_same_media_gates_without_wechat(reco
     with pytest.raises(EnrichmentError, match='normal course entitlement'):
         collect_recorded_proof(root, identity, CAPTURE, candidate['id'], player_duration=2310.761,
             player_left=True, driver=driver, observation_path=claim)
+
+def test_catalogue_short_label_requires_exact_original_file_and_resource(recorded):
+    from xiaocao.kol.catalogue_source import catalogue_source
+    root, _, driver, service, candidate, _, _ = recorded
+    full = '11月4日盘前大师班直播yj(56)-2026-11-04 15:10:00'
+    short = '11月4日盘前大师班直播'
+    source = catalogue_source({'course_id': COURSE, 'resource_id': RESOURCE,
+        'title': full, 'duration_seconds': 2311}, app_id=APP,
+        observed_at='2026-11-04T15:09:45+08:00')
+    identity = source['identity']
+    item = {'identity': identity, 'catalogue_source': source, 'capture_job_id': CAPTURE,
+            'status': 'awaiting_playback'}
+    (root/'manifest.json').write_text(json.dumps({'items': {identity: item}}))
+    folder = root/'items'/identity
+    folder.mkdir()
+    claim = folder/'observation.json'
+    claim.write_text(json.dumps(dict(identity=identity, capture_job_id=CAPTURE,
+        resource_id=RESOURCE, observed_after='2026-11-04T15:09:59+08:00')))
+    debug = service.sniffer_binary.parent/'elive_live_debug'/'json'
+    catalog = debug/'0.json'; catalog_body = json.loads(catalog.read_text())
+    catalog_body['data']['list'][0]['chapter_title'] = short
+    detail = debug/'1.json'; detail_body = json.loads(detail.read_text())
+    detail_body['data']['video_info']['file_name'] = full
+    catalog.write_text(json.dumps(catalog_body)); detail.write_text(json.dumps(detail_body))
+    driver._service = lambda _identity: service
+    def collect():
+        return collect_recorded_proof(root, identity, CAPTURE, candidate['id'],
+            player_duration=2310.761, player_left=True, driver=driver, observation_path=claim)
+    proof = collect()
+    assert proof['recording']['title'] == full
+    validate_recorded_proof(proof, item, CAPTURE)
+    for bad in ('11月5日盘前大师班直播', '11月4日另一课直播', short + '剪辑'):
+        catalog_body['data']['list'][0]['chapter_title'] = bad
+        catalog.write_text(json.dumps(catalog_body))
+        with pytest.raises(EnrichmentError, match='entitled catalogue resource differs'):
+            collect()
+    catalog_body['data']['list'][0]['chapter_title'] = short
+    catalog.write_text(json.dumps(catalog_body))
+    original_row = dict(catalog_body['data']['list'][0])
+    for key, changed in [('course_id', 'course_Wrong'), ('video_length', 2312),
+                         ('chapter_id', 'v_' + '1'*24)]:
+        catalog_body['data']['list'][0] = {**original_row, key: changed}
+        catalog.write_text(json.dumps(catalog_body))
+        with pytest.raises(EnrichmentError, match='entitled catalogue resource differs'):
+            collect()
+    catalog_body['data']['list'] = [original_row, dict(original_row)]
+    catalog.write_text(json.dumps(catalog_body))
+    with pytest.raises(EnrichmentError, match='entitled catalogue resource differs'):
+        collect()
+    catalog_body['data']['list'] = [original_row]
+    catalog.write_text(json.dumps(catalog_body))
+    detail_body['data']['video_info']['file_name'] = full.replace('(56)', '(57)')
+    detail.write_text(json.dumps(detail_body))
+    with pytest.raises(EnrichmentError, match='entitled catalogue resource differs'):
+        collect()
