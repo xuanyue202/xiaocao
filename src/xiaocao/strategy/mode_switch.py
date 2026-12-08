@@ -762,6 +762,38 @@ def select_executable_candidates(
     return rows
 
 
+def _cash_fitted_quantity_options(
+    options: list[list[int]], lot_costs: list[float], targets: list[float], budget: float,
+) -> list[list[int]]:
+    """Sample the cash-constrained target as well as the unconstrained target.
+
+    Keep the existing finite search and fit envelope. Under scarce cash, its
+    unconstrained center/endpoints can omit much closer feasible quantities.
+    Project cash targets onto the shared budget before sampling nearby lots.
+    """
+    lower = [min(values) * cost for values, cost in zip(options, lot_costs)]
+    upper = [max(values) * cost for values, cost in zip(options, lot_costs)]
+    if sum(targets) <= budget + 1e-6 or sum(lower) > budget + 1e-6:
+        return options
+    low, high = 0.0, max(target - floor for target, floor in zip(targets, lower))
+    for _ in range(40):
+        shift = (low + high) / 2
+        fitted = [max(floor, min(ceiling, target - shift))
+                  for target, floor, ceiling in zip(targets, lower, upper)]
+        if sum(fitted) > budget:
+            low = shift
+        else:
+            high = shift
+    result = []
+    for values, cost, target, floor, ceiling in zip(options, lot_costs, targets, lower, upper):
+        center = max(floor, min(ceiling, target - high)) / cost
+        affordable = math.floor((budget - (sum(lower) - floor) + 1e-6) / cost)
+        seeds = set(values) | {affordable, math.floor(center), math.ceil(center)}
+        result.append(sorted(quantity for quantity in seeds
+                             if min(values) <= quantity <= max(values)))
+    return result
+
+
 def plan_board_lot_orders(
     ranked_candidates: Sequence[Mapping[str, Any]],
     *,
@@ -851,6 +883,11 @@ def plan_board_lot_orders(
                 quantity_options.append(options)
             if not representable:
                 continue
+            quantity_options = _cash_fitted_quantity_options(
+                quantity_options,
+                [100.0 * float(row[price_key]) * (1.0 + fee_rate) for row in subset],
+                [weight * nav for weight in effective_targets], batch_cash,
+            )
             for quantities in itertools.product(*quantity_options):
                 costs = [
                     quantity * 100.0 * float(row[price_key]) * (1.0 + fee_rate)

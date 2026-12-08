@@ -5,6 +5,10 @@ Business authority is OPERATING_CONTRACT; values are source/params/protocols;
 receipts prove actual use. WHY: similarly named legacy, formal and research fields
 must not be flattened into one trading policy during context compression.
 
+The [2026-12-08 Book B position review](reviews/2026-12-08-book-b-position-model.md)
+maps batch targets, account/KOL caps and carried exposure. New-BUY scaling is
+not a target total holding ratio or an automatic portfolio rebalance.
+
 ## Strategy modules and actual consumers
 
 | Module in src/xiaocao/strategy | Role / consumption | Authority boundary |
