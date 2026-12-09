@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Protocol
 from urllib.parse import urlsplit, urlunsplit
+from urllib.error import HTTPError
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -892,6 +893,18 @@ class XiaocaoLiveCaptureDriver:
                 stage="compressed_capture",
             ) from exc
         except SnifferError as exc:
+            fresh = service.capture_store.latest(capture_job_id) or {}
+            if (fresh.get("status") == "downloading"
+                and isinstance(fresh.get("download_task_id"), str) and fresh["download_task_id"]
+                and isinstance(exc.__cause__, OSError) and not isinstance(exc.__cause__, HTTPError)
+                and str(exc).startswith("sniffer request failed: /api/task/list")
+                and fresh.get("user_resume_required") is not True):
+                service._append("capture_progress_readback_pending", capture_job_id=capture_job_id,
+                                download_task_id=fresh["download_task_id"],
+                                diagnostic_code="task_list_transport_pending")
+                return {"status": "downloading", "capture_job_id": capture_job_id,
+                        "download_task_id": fresh["download_task_id"],
+                        "progress_readback_pending": True}
             raise EnrichmentDiagnosticError(
                 "Xiaocao sniffer request failed",
                 category="transport_error",

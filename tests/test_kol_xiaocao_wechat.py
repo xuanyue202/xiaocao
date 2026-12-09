@@ -677,6 +677,38 @@ def test_live_capture_driver_does_not_restart_sniffer_after_download(tmp_path):
     ]
 
 
+@pytest.mark.parametrize("failure", ["read", "http", "create", "paused", "missing_task"])
+def test_bound_download_preserves_original_on_temporary_task_read_failure(tmp_path, failure):
+    from urllib.error import HTTPError, URLError
+    from xiaocao.kol.capture import SnifferError
+
+    current = {"status": "downloading", "download_task_id": "original-task"}
+    if failure == "paused":
+        current["user_resume_required"] = True
+    if failure == "missing_task":
+        current.pop("download_task_id")
+    calls = []
+    def advance(*args, **kwargs):
+        path = "/api/task/create2" if failure == "create" else "/api/task/list?page_size=500"
+        cause = HTTPError("http://localhost", 403, "denied", {}, None) if failure == "http" else URLError("timeout")
+        raise SnifferError(f"sniffer request failed: {path}: timeout") from cause
+    service = SimpleNamespace(
+        capture_store=SimpleNamespace(latest=lambda _: current), start=lambda: calls.append("start"),
+        advance=advance, events=lambda: [],
+        _append=lambda event, **kwargs: calls.append((event, kwargs)),
+    )
+    driver = XiaocaoLiveCaptureDriver(tmp_path, service_factory=lambda *a, **k: service)
+    if failure == "read":
+        result = driver.advance("original", "capture", opencli_session="test", opencli_profile=None)
+        assert result["status"] == "downloading" and result["download_task_id"] == "original-task"
+        assert result["progress_readback_pending"] is True
+        assert calls[-1][0] == "capture_progress_readback_pending"
+    else:
+        with pytest.raises(EnrichmentError):
+            driver.advance("original", "capture", opencli_session="test", opencli_profile=None)
+        assert calls == ["start"]
+
+
 def test_first_poll_baselines_history_and_arms_only_latest_live(tmp_path):
     payload = _history(
         "[2026-08-03 17:00] 福利官小花四: 草神直播：https://yv9lc.xetslk.com/sl/old001",
