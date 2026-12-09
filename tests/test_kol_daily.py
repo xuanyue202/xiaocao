@@ -1342,6 +1342,15 @@ def test_mailbox_connector_send_envelope_preserves_receipt_binding(
     def reply(request):
         requests.append(request)
         arguments = request["arguments"]
+        if request["operation"] == "get_mailbox_message":
+            sent = requests[0]["arguments"]
+            message = {**{k: v for k, v in sent.items()},
+                       "family_id": "family-one", "created_by": "user-one",
+                       "created_at": "2026-10-27T00:00:00.000Z",
+                       "status": "pending", "ack_receipt": None}
+            value = {"operation": "get_mailbox_message", "message": message}
+            replies.append(value)
+            return json.dumps(value) + "\n"
         value = {"outcome": "created", "receipt": {
             "operation": "send_mailbox_message",
             "family_id": "family-one", "mailbox_id": "kol.handoff",
@@ -1375,7 +1384,7 @@ def test_mailbox_connector_send_envelope_preserves_receipt_binding(
         result = publish()
         assert result["mailbox_outcome"] == "created"
         assert result["content_sha256"] == replies[0]["receipt"]["content_sha256"]
-    assert len(requests) == 1
+    assert len(requests) == (1 if invalid else 2)
     assert "operation" not in replies[0] or invalid == "operation"
 
 

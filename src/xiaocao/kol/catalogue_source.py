@@ -200,14 +200,16 @@ class CatalogueInventory:
                     "title": row.get("title"), "resource_type": 4, "reason": "live_entry"})
                 continue
             try:
+                inspected_row = dict(row)
                 try:
                     source = catalogue_source(row, app_id=self.config.app_id, observed_at=observed.isoformat())
                 except CatalogueSourceError as exc:
                     if (str(exc) != "catalogue event year is not evidenced"
                         or resolve_detail_for is None or not resolve_detail_for(row)):
                         raise
+                    inspected_row["detail_file_name"] = reader.recording_file_name(row)
                     source = catalogue_source(
-                        {**row, "detail_file_name": reader.recording_file_name(row)},
+                        inspected_row,
                         app_id=self.config.app_id, observed_at=observed.isoformat(),
                     )
                 candidates.append(source)
@@ -219,6 +221,16 @@ class CatalogueInventory:
                     raise
                 unresolved.append({"resource_id": str(row.get("resource_id") or ""), "title": row.get("title"),
                     "resource_type": row.get("resource_type", 3), "duration_seconds": row.get("duration_seconds"),
+                    **({"evidence_gap": {
+                        "basis": "same_resource_list_detail_lack_year",
+                        "resource_id": row["resource_id"],
+                        "titles_sha256": canonical_sha256({
+                            "list_title": row["title"],
+                            "detail_file_name": inspected_row["detail_file_name"],
+                        }),
+                    }} if reason == "catalogue event year is not evidenced"
+                       and inspected_row.get("detail_file_name")
+                       and _course_title_key(row["title"]) == _course_title_key(inspected_row["detail_file_name"]) else {}),
                     "reason": reason})
         if len({row.get("resource_id") for row in rows}) != len(rows):
             raise CatalogueSourceError("catalogue resource is duplicated")

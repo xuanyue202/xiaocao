@@ -111,6 +111,12 @@ from xiaocao.kol.writer_progress import (
     WriterProgress,
 )
 from xiaocao.live.notify import notify
+from xiaocao.kol.completion_gate import (
+    AUTOMATION_ID, LOCAL_COMMANDS, CaptureCompletionJournal,
+)
+
+
+_completion_journal: CaptureCompletionJournal | None = None
 
 
 @dataclass(frozen=True)
@@ -383,6 +389,8 @@ def _isolated_item_failure(
 
 
 def _print(value: dict[str, Any]) -> None:
+    if _completion_journal is not None:
+        _completion_journal.observe(value)
     print(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True))
 
 
@@ -1989,6 +1997,8 @@ def _source_cli_narrow_runner(runtime: "DailyRuntime", adapter: str):
 
 def _local_capture_outcome(result: dict[str, Any]) -> tuple[dict[str, Any], int]:
     """Make an unfinished repair or human action visible to the scheduler."""
+    if _completion_journal is not None:
+        _completion_journal.observe(result)
     states = result.get("source_results") or [result]
     actions = []
     for state in states:
@@ -2928,11 +2938,13 @@ class DailyRuntime:
         object_kind: str,
         title: str,
     ) -> dict[str, Any]:
-        return self._mailbox().publish_handoff(
+        client = self._mailbox()
+        sent = client.publish_handoff(
             capsule,
             object_kind=object_kind,
             title=title,
         )
+        return client.verify_local_handoff(capsule, sent)
 
     def _process_mailbox_message(
         self,
@@ -5621,7 +5633,7 @@ def _resume_source_wait(runtime: DailyRuntime, args: argparse.Namespace) -> dict
         )
 
 
-def main() -> int:
+def _main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
@@ -5748,6 +5760,8 @@ def main() -> int:
         args.command != "capture-xiaocao-item" or not args.source_identity
     ):
         parser.error("--xiaocao-backfill-since requires capture-xiaocao-item and --source-identity")
+    if _completion_journal is not None:
+        _completion_journal.start(args)
     if args.command == "prepare-trading-sources":
         if not args.publication_key:
             raise DailyError("prepare-trading-sources requires publication key")
@@ -6188,6 +6202,8 @@ def main() -> int:
                 ) if os.environ.get("XIAOCAO_AUTOMATION_ACQUIRED_AT") else None),
             )
             result, exit_code = _local_capture_outcome(result)
+            if _completion_journal is not None:
+                _completion_journal.phase_returned("source_sweep")
             if not result.get("silent"):
                 _print(result)
             follow_result = _follow_cloud_handoff(runtime, result, coordinator=service)
@@ -6198,6 +6214,9 @@ def main() -> int:
                     catalogue = _capture_catalogue_queue(runtime, service, slot=str(result.get("slot") or ""))
                 except SourceExecutionBusy:
                     catalogue = {"status": "waiting", "code": "xiaocao_source_busy"}
+                if _completion_journal is not None:
+                    _completion_journal.observe({"xiaocao_catalogue": catalogue})
+                    _completion_journal.phase_returned("catalogue")
                 if catalogue.get("status") not in {"no_update", "disabled"}:
                     _print({"xiaocao_catalogue": catalogue})
                 if catalogue.get("status") == "waiting":
@@ -6491,6 +6510,39 @@ def main() -> int:
         if preparation['status'] not in {'accepted','reused'}:
             return 2  # Source effects remain exact; missing preparation is separate failure.
     return 0
+
+
+def main() -> int:
+    global _completion_journal
+    session = os.environ.get("CODEX_THREAD_ID")
+    command = sys.argv[1] if len(sys.argv) > 1 else ""
+    if session and command in LOCAL_COMMANDS:
+        journal = CaptureCompletionJournal(Path(__file__).resolve().parents[1], session)
+        if (os.environ.get("CODEX_AUTOMATION_ID") == AUTOMATION_ID or journal.path.exists()):
+            # The hour gate sets its child's environment, not later shells.
+            # Only this exact session's existing local binding permits a resume.
+            _completion_journal = journal
+    try:
+        result = _main()
+    except SourceExecutionBusy:
+        if _completion_journal is not None:
+            _completion_journal.finish(0, disposition="source_busy")
+        raise
+    except SystemExit as exc:
+        if _completion_journal is not None:
+            _completion_journal.finish(exc.code if isinstance(exc.code, int) else 2,
+                                       disposition="exception" if exc.code else "returned")
+        raise
+    except BaseException:
+        if _completion_journal is not None:
+            _completion_journal.finish(2, disposition="exception")
+        raise
+    else:
+        if _completion_journal is not None:
+            _completion_journal.finish(result)
+        return result
+    finally:
+        _completion_journal = None
 
 
 if __name__ == "__main__":

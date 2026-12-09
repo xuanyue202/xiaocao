@@ -1,0 +1,28 @@
+{
+  "description": "Keep session-bound local KOL repair and continuation open until existing receipts close it.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/kol_capture_stop_hook.py\"",
+            "timeout": 15,
+            "statusMessage": "Checking original KOL repair and continuation"
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/kol_capture_stop_hook.py\"",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -2912,6 +2912,8 @@ class XiaocaoWechatLiveSubscription:
                     "status": "no_update",
                     "identity": item["identity"],
                     "terminal_status": item["status"],
+                    **({"capture_job_id": item["capture_job_id"]}
+                       if item.get("status") == "completed" and item.get("capture_job_id") else {}),
                     "already_completed": item.get("status") not in {"unsupported_application", "unsupported_resource", "expired"},
                     "unsupported_resource": item.get("status") == "unsupported_resource",
                     "unsupported_application": item.get("status") == "unsupported_application",

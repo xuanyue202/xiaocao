@@ -207,6 +207,13 @@ Computer Use; only `wx_channels_download` owns video bytes. Before upload read
 
 ## Before ending a run after a failure
 
+The project [completion gate](../../../../docs/agents/local-capture-completion.md)
+checks the original session's runtime responsibilities before Codex Stop.
+Its continuation reason means keep diagnosing, repairing and narrowly resuming
+this task. A shell return, a future transfer poll or a written completion
+summary cannot close it. Preserve the original journal and business ledgers;
+do not disable the hook, clear state or repeat the hour gate to exit.
+
 Read business state and bound receipts, not the shell exit code. The coordinator
 can exit 0 with `health=degraded`, `status=waiting`, and
 `writer_progress.status=repair_required`; that means the invocation returned,

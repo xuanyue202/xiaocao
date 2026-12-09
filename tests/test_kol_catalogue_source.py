@@ -367,6 +367,23 @@ def test_short_catalogue_title_uses_bound_detail_year_and_preserves_both_titles(
     assert source["source_event_date_basis"] == "merchant_detail_file_name"
 
 
+def test_exact_short_list_and_detail_missing_year_records_reader_evidence(tmp_path):
+    config = ReplayCatalogConfig("app123", "course_Example", "token123")
+    short = {**ROW, "title": "11月29日复盘大师班直播"}
+    reader = SimpleNamespace(config=config, read=lambda: [short],
+                             recording_file_name=lambda row: short["title"])
+    result = CatalogueInventory(tmp_path / "inventory.jsonl", config).observe(
+        reader=reader, now=lambda: datetime.fromisoformat("2026-12-09T08:00:00+08:00"),
+        resolve_detail_for=lambda row: True,
+    )
+    [gap] = result["unresolved"]
+    assert gap["reason"] == "catalogue event year is not evidenced"
+    assert gap["evidence_gap"]["resource_id"] == short["resource_id"]
+    assert gap["evidence_gap"]["basis"] == "same_resource_list_detail_lack_year"
+    assert len(gap["evidence_gap"]["titles_sha256"]) == 64
+    assert not result["candidates"]
+
+
 def test_equal_short_detail_reports_missing_year_instead_of_title_mismatch():
     with pytest.raises(CatalogueSourceError, match="event year is not evidenced"):
         catalogue_source({**ROW, "title": "12月2日复盘直播",

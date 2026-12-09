@@ -785,6 +785,39 @@ class LiangHuiMailboxClient:
                 )
         return results
 
+    def verify_local_handoff(
+        self, capsule: dict[str, Any], sent: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Persist exact GET acceptance separately from the immutable send."""
+        handoff_id = str(capsule.get("handoff_id") or "")
+        if sent.get("handoff_id") != handoff_id:
+            raise MailboxError("local handoff readback target changed")
+        response = self.exchange({
+            "event": "daily_lianghui_mailbox_input_required",
+            "operation": "get_mailbox_message",
+            "arguments": {
+                "mailbox_id": MAILBOX_ID, "message_id": handoff_id,
+            },
+        })
+        message = self._validate_exact_message(response, sent=sent)
+        sender_content = {key: message[key] for key in (
+            "mailbox_id", "message_id", "message_type", "schema_version",
+            "subject", "correlation_id", "payload",
+        )}
+        if (message["payload"] != capsule
+                or _sha256(sender_content) != sent["content_sha256"]):
+            raise MailboxError("local handoff GET changed original capsule")
+        self.ledger.append(
+            "mailbox_exact_handoff_observed",
+            occurred_at=_utc_now(self.now), operation="get_mailbox_message",
+            handoff_id=handoff_id, content_sha256=sent["content_sha256"],
+            capsule_sha256=_sha256(capsule),
+            capture_job_id=capsule.get("capture_job_id"),
+            source_subscription_id=capsule.get("source_subscription_id"),
+            media_sha256=capsule.get("media_sha256"), observed_status=message["status"],
+        )
+        return sent
+
     @staticmethod
     def _validate_pending_message(value: Any) -> dict[str, Any]:
         if not isinstance(value, dict):
