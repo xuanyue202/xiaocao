@@ -255,6 +255,35 @@ async function inspectTarget(page, input, { retainPage = false, restoreReadback 
         visibility: document.visibilityState,
         focused: document.hasFocus(),
         userActive: navigator.userActivation?.isActive === true,
+        uploadDiagnostics: (() => {
+          const signals = {
+            login: /请.*登录|登录.*失效/,
+            verification: /验证码|安全验证|身份验证/,
+            quota: /空间不足|容量不足|网盘已满/,
+            network: /网络异常|网络错误|网络超时/,
+            failed: /上传失败|上传异常/,
+          };
+          const panels = [...document.querySelectorAll('.nd-upload-dialog, [role="alert"]')].filter(visible);
+          const messages = panels.map(node => node.innerText || '');
+          const resources = performance.getEntriesByType('resource').filter(entry => {
+            try {
+              const url = new URL(entry.name);
+              return ['fetch', 'xmlhttprequest'].includes(entry.initiatorType)
+                && (url.hostname === 'pan.baidu.com' || url.hostname.endsWith('.pcs.baidu.com'));
+            } catch { return false; }
+          });
+          return {
+            visibleSignals: Object.entries(signals)
+              .filter(([, pattern]) => messages.some(text => pattern.test(text))).map(([name]) => name),
+            requestCount: resources.length,
+            failedHttpCount: resources.filter(entry => entry.responseStatus >= 400).length,
+            zeroBodyCount: resources.filter(entry => entry.encodedBodySize === 0).length,
+            recentRequests: resources.slice(-12).map(entry => ({
+              type: entry.initiatorType, durationMs: Math.round(entry.duration),
+              status: Number(entry.responseStatus || 0), bodyBytes: entry.encodedBodySize,
+            })),
+          };
+        })(),
         inputs: [...document.querySelectorAll('input[type="file"]')].map(node => ({
           title: node.title, accept: node.accept, directory: node.hasAttribute('webkitdirectory'),
           visible: visible(node), disabled: node.disabled,
