@@ -1206,6 +1206,43 @@ def test_exact_xiaocao_handoff_effect_count_tracks_receipt(outcome, expected):
     assert progress.details["new_external_effect_count"] == expected
 
 
+@pytest.mark.parametrize("change", [{}, {"identity": "another"}, {"handoff_dispatched": True},
+                                  {"claim_receipt_summary": {"claim_count": 1, "receipt_count": 0,
+                                                             "uncertain_effect_count": 1}}])
+def test_exact_recorded_repair_closes_only_verified_unbound_expiry(tmp_path, change):
+    fingerprint = FailureFingerprint(adapter="xiaocao_wechat_live", category="provider_contract_error",
+        code="recorded_session_title_unverified", stage="recorded_catalog",
+        failure_revision=FAILURE_REVISION, provider_contract_version="xiaocao_writer_v1")
+    prior = WriterProgress.repair_required(item_identity="original", fingerprint=fingerprint,
+        repair_revision=None, affected_set_digest="d" * 64, claim_receipt_summary=_claim_summary(),
+        targeted_test_profile="kol_xiaocao_wechat_live_recorded_catalog",
+        narrow_resume_surface="xiaocao_wechat_live:original", retryability="retryable")
+    ledger = ConvergenceLedger(tmp_path / "convergence.jsonl")
+    validation = RepairValidationLedger(tmp_path / "validation.jsonl")
+    slot = "2026-08-10T08:00+08:00"
+    ledger.record(prior, slot=slot)
+    receipt = validation.append(_repair_receipt(prior, profile="kol_xiaocao_wechat_live_source_run"))
+    ledger.close_repair(fingerprint.digest, repair_receipt=receipt, validation_ledger=validation, slot=slot)
+    outcome = {"status": "no_update", "identity": "original", "terminal_status": "expired",
+               "expired_unbound_verified": True, "expiration_reason": "no_media_after_72_hours",
+               "already_completed": False,
+               "claim_receipt_summary": {"claim_count": 0, "receipt_count": 0, "uncertain_effect_count": 0},
+               **change}
+    def resume():
+        following = normalize_source_result("xiaocao_wechat_live", outcome,
+            failure_revision=FAILURE_REVISION, provider_contract_version="xiaocao_writer_v1")
+        return following, ledger.record_resume(fingerprint.digest, prior=prior, following=following,
+                                               slot=slot, outcome=outcome)
+    if change:
+        with pytest.raises(ProgressContractError):
+            resume()
+    else:
+        following, result = resume()
+        assert following.item_identity == "original" and following.details["content_terminal"] == "expired"
+        assert result["event"] == "repair_resumed"
+        assert ledger.pending_resume("xiaocao_wechat_live") is None
+
+
 def test_repair_closure_maps_post_claim_lv_browser_eval_to_download_recovery(
     tmp_path,
 ):

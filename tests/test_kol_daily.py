@@ -138,7 +138,7 @@ def isolated_capture_companion(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("status", ["completed", "degraded", "outside_window"])
-def test_capture_local_finishes_xiaocao_before_liuguan(tmp_path, monkeypatch, status):
+def test_capture_local_never_dispatches_paused_liuguan_or_asr(tmp_path, monkeypatch, status):
     calls = []
 
     class Coordinator:
@@ -159,7 +159,7 @@ def test_capture_local_finishes_xiaocao_before_liuguan(tmp_path, monkeypatch, st
     monkeypatch.setattr(kol_daily_script, "_finish_liuguan_local_companion", lambda result: calls.append("cleanup") or {"status": "completed"})
     monkeypatch.setattr(sys, "argv", ["kol_daily.py", "capture-local", "--output-dir", str(tmp_path)])
     assert kol_daily_script.main() == 0
-    assert calls == ["xiaocao", "handoff"] + ([] if status == "outside_window" else ["liuguan", "cleanup"])
+    assert calls == ["xiaocao", "handoff"]
 
 
 def test_capture_follow_keeps_one_identity_through_download_upload_and_mailbox(monkeypatch):

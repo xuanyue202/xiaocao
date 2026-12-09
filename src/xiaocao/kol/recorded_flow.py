@@ -332,7 +332,8 @@ def catalogue_delivery_mode(config_path):
 def scan_catalogue(sub, manifest, *, check_session, exact_resource=None):
     """Admit published course discoveries while preserving existing capture claims."""
     from .catalogue_source import (
-        CatalogueInventory, CatalogueSourceError, latest_shared_captures, shared_capture_matches,
+        CatalogueInventory, CatalogueSourceError, completed_resource_matches,
+        latest_shared_captures, shared_capture_matches,
     )
     from datetime import date
 
@@ -373,11 +374,19 @@ def scan_catalogue(sub, manifest, *, check_session, exact_resource=None):
 
     items = manifest['items']
     known_resources = set()
+    completed_resources = set()
+    verified_current = {source["identity"]: source for source in scan["verified_current_sources"]}
     legacy_sessions = set()
     for item in items.values():
         source = validate_catalogue_item(item, item['identity'])
         if source:
             known_resources.add(source['resource_id'])
+            current = verified_current.get(source["identity"])
+            if (item.get("status") == "completed"
+                and re.fullmatch(r"[0-9a-f]{64}", str(item.get("handoff_id") or ""))
+                and re.fullmatch(r"[0-9a-f]{64}", str(item.get("mailbox_content_sha256") or ""))
+                and current is not None and completed_resource_matches(source, current)):
+                completed_resources.add(source["resource_id"])
             continue
         bound = item.get('recorded_replay_binding') or {}
         resource_id = (bound.get('recording') or {}).get('resource_id')
@@ -447,6 +456,7 @@ def scan_catalogue(sub, manifest, *, check_session, exact_resource=None):
         return False
 
     unresolved = [row for row in scan['unresolved'] if row.get('resource_type') == 3
+                  and row.get("resource_id") not in completed_resources
                   and could_be_current(row)]
     sub._save(manifest)
     return {'discovered_identities': added, 'available_identities': available, 'held': held,

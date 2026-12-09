@@ -1649,6 +1649,7 @@ def test_repair_validation_accepts_xiaocao_wechat_source_profile(
         "tests/test_kol_recorded_recovery.py",
         "tests/test_kol_recorded_terminal_repair.py",
         "tests/test_kol_replay_catalog.py",
+        "tests/test_kol_catalogue_source.py",
         "-q",
         "-k",
         (
@@ -1658,6 +1659,7 @@ def test_repair_validation_accepts_xiaocao_wechat_source_profile(
             "exact_xiaocao_no_update_requires_completed_original or "
             "legacy_surface_selector_ignores_newer_unrelated_closure or "
             "exact_xiaocao_handoff_effect_count_tracks_receipt or "
+            "expiry_proof or paused_liuguan or "
             "native_input_timeout or "
             "native_input_reads_long_utf8_reply_without_truncation or "
             "xiaoetong_recorded_video_source_identity_is_stable or "

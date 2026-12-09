@@ -54,9 +54,12 @@ def catalogue_source(row: Mapping[str, Any], *, app_id: str, observed_at: str) -
     detail_file_name = row.get("detail_file_name")
     dated_title = title
     if detail_file_name is not None:
-        if not isinstance(detail_file_name, str) or not re.fullmatch(
-            re.escape(_course_title_key(title)) + r"YJ\(\d+\)-20\d{2}-\d{2}-\d{2}\d{2}:\d{2}:\d{2}",
-            _course_title_key(detail_file_name),
+        if not isinstance(detail_file_name, str) or not (
+            _course_title_key(detail_file_name) == _course_title_key(title)
+            or re.fullmatch(
+                re.escape(_course_title_key(title)) + r"[Yy][Jj]\(\d+\)-20\d{2}-\d{2}-\d{2}\d{2}:\d{2}:\d{2}",
+                _course_title_key(detail_file_name),
+            )
         ):
             raise CatalogueSourceError("catalogue detail title differs from list")
         dated_title = detail_file_name
@@ -135,6 +138,18 @@ def reconcile_catalogue_observation(
     except (ValueError, KeyError):
         raise CatalogueSourceError("catalogue observation order is invalid") from None
     return {**dict(current), "first_qualified_at": first}
+
+
+def completed_resource_matches(previous: Mapping[str, Any], current: Mapping[str, Any]) -> bool:
+    """Recognize a shortened label only for an already-receipted exact resource."""
+    fields = ("identity", "app_id", "course_id", "resource_id", "duration_seconds",
+              "source_event_date", "session_hint")
+    if any(previous.get(field) != current.get(field) for field in fields):
+        return False
+    old_name = previous.get("detail_file_name") or previous.get("title")
+    new_name = current.get("detail_file_name") or current.get("title")
+    return (isinstance(old_name, str) and isinstance(new_name, str)
+            and _course_title_key(old_name) == _course_title_key(new_name))
 
 
 class CatalogueInventory:
@@ -299,6 +314,7 @@ class CatalogueInventory:
                     max_line_bytes=1048576, label="catalogue inventory",
                     error_factory=CatalogueSourceError)
         return {"status": "scanned", "observed_at": observed.isoformat(), "candidates": staged,
+                "verified_current_sources": candidates,
                 "unresolved": unresolved, "capture_started": False,
                 "entitlement_verified": False, "cross_source_reconciled": False,
                 "capture_eligible": False}

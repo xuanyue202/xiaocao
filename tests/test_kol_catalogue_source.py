@@ -344,14 +344,15 @@ def test_multipart_overlap_checks_existing_different_recorded_resource():
     assert shared_capture_matches(old, source, match_same_session=True) == "same_session_has_shared_capture"
 
 
-def test_short_catalogue_title_uses_bound_detail_year_and_preserves_both_titles(tmp_path):
+@pytest.mark.parametrize("marker", ["YJ", "yj", "Yj", "yJ"])
+def test_short_catalogue_title_uses_bound_detail_year_and_preserves_both_titles(tmp_path, marker):
     config = ReplayCatalogConfig("app123", "course_Example", "token123")
     inventory = CatalogueInventory(tmp_path / "inventory.jsonl", config)
     short = {**ROW, "title": "11月29日复盘大师班直播"}
     details = []
     def detail(row):
         details.append(row["resource_id"])
-        return ROW["title"]
+        return ROW["title"].replace("YJ", marker)
 
     reader = SimpleNamespace(config=config, read=lambda: [short], recording_file_name=detail)
     before = inventory.observe(reader=reader, now=lambda: datetime.fromisoformat("2026-11-30T08:00:00+08:00"))
@@ -361,9 +362,67 @@ def test_short_catalogue_title_uses_bound_detail_year_and_preserves_both_titles(
     [source] = after["candidates"]
     assert details == [ROW["resource_id"]]
     assert source["title"] == short["title"]
-    assert source["detail_file_name"] == ROW["title"]
+    assert source["detail_file_name"] == ROW["title"].replace("YJ", marker)
     assert source["source_event_date"] == "2026-11-29"
     assert source["source_event_date_basis"] == "merchant_detail_file_name"
+
+
+def test_equal_short_detail_reports_missing_year_instead_of_title_mismatch():
+    with pytest.raises(CatalogueSourceError, match="event year is not evidenced"):
+        catalogue_source({**ROW, "title": "12月2日复盘直播",
+                          "detail_file_name": "12月2日复盘直播"},
+                         app_id="app123", observed_at="2026-12-09T11:00:00+08:00")
+
+
+@pytest.mark.parametrize("change", [{}, {"duration_seconds": 1}, {"resource_id": "v_" + "a" * 24},
+                                  {"detail_file_name": ROW["title"].replace("复盘", "晚盘")}])
+def test_completed_resource_label_match_preserves_exact_file_date_and_identity(change):
+    from xiaocao.kol.catalogue_source import completed_resource_matches
+
+    previous = catalogue_source(ROW, app_id="app123", observed_at="2026-11-30T08:00:00+08:00")
+    current = catalogue_source({**ROW, "title": "11月29日复盘大师班直播",
+                               "detail_file_name": ROW["title"]},
+                              app_id="app123", observed_at="2026-12-09T11:00:00+08:00")
+    assert completed_resource_matches(previous, {**current, **change}) == (not change)
+
+
+@pytest.mark.parametrize("status", ["completed", "capture_armed"])
+def test_shortened_completed_resource_is_not_queued_again_but_unfinished_change_stays_pending(
+    tmp_path, monkeypatch, status,
+):
+    from xiaocao.kol import recorded_flow, replay_catalog
+    from xiaocao.kol.xiaocao_wechat import XiaocaoWechatLiveSubscription
+
+    root = tmp_path / "source" / "subscription"
+    root.mkdir(parents=True)
+    (tmp_path / "kol_capture_jobs.jsonl").touch()
+    options = {"app_id": "app123", "course_id": ROW["course_id"], "mini_program_token": "token",
+               "acquisition_mode": "recorded_course", "catalogue_discovery_since": "2026-11-29"}
+    (root.parent / "native_share_bridge.json").write_text(json.dumps({"replay_catalog": options}))
+    config = ReplayCatalogConfig.from_dict(options)
+    source = catalogue_source(ROW, app_id="app123", observed_at="2026-11-30T08:00:00+08:00")
+    CatalogueInventory(root / "catalogue_inventory.jsonl", config).observe(
+        reader=SimpleNamespace(config=config, read=lambda: [ROW]),
+        now=lambda: datetime.fromisoformat(source["observed_at"]),
+    )
+    sub = XiaocaoWechatLiveSubscription(
+        root, history_reader=lambda: {}, capture_driver=object(),
+        browser_exchange=lambda req: {**{k: req[k] for k in ("action", "subscription_id")},
+                                      "status": "course_list_ready"},
+        clock=lambda: datetime.fromisoformat("2026-12-09T11:00:00+08:00"),
+    )
+    manifest = sub._load()
+    manifest["items"][source["identity"]] = {
+        "identity": source["identity"], "catalogue_source": source, "status": status,
+        "handoff_id": "a" * 64, "mailbox_content_sha256": "b" * 64,
+    }
+    monkeypatch.setattr(replay_catalog.ReplayCatalogReader, "read",
+                        lambda _: [{**ROW, "title": "11月29日复盘大师班直播"}])
+    monkeypatch.setattr(replay_catalog.ReplayCatalogReader, "recording_file_name", lambda *_: ROW["title"])
+    result = recorded_flow.scan_catalogue(sub, manifest, check_session=True)
+    assert not result["discovered_identities"] and not result["available_identities"]
+    assert bool(result["unresolved"]) == (status != "completed")
+    assert manifest["items"][source["identity"]]["catalogue_source"] == source
 
 
 @pytest.mark.parametrize("detail", [

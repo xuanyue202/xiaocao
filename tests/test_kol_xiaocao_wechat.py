@@ -2659,15 +2659,21 @@ def test_exact_item_resume_accepts_a_unique_source_identity(tmp_path):
     }
 
 
-def test_native_input_timeout_expired_user_skip_keeps_history_and_never_reactivates(tmp_path):
+@pytest.mark.parametrize("recorded", [False, True])
+def test_native_input_timeout_expired_user_skip_keeps_history_and_never_reactivates(tmp_path, recorded):
     payload=_history('[2026-09-23 08:44] 小花: #小程序://见势擒龙团/7qBV0CwjiqCrkHB')
     original=parse_xiaocao_live_messages(payload)[0]
     driver=_CaptureDriver();driver.can_expire_wait=lambda identity,job:job=='original-capture'
-    sub=XiaocaoWechatLiveSubscription(tmp_path,history_reader=lambda:pytest.fail('excluded original must not fetch history'),
+    sub=XiaocaoWechatLiveSubscription(tmp_path / 'subscription',history_reader=lambda:pytest.fail('excluded original must not fetch history'),
         browser_exchange=lambda _:pytest.fail('no native/browser input'),capture_driver=driver,
         clock=lambda:datetime.fromisoformat('2026-09-28T10:15:00+08:00'))
-    manifest=sub._load();manifest['items'][original['identity']]={**original,'status':'expired','capture_job_id':'original-capture','observed_page_state':'native_window_input_unavailable'};sub._save(manifest)
+    manifest=sub._load();manifest['items'][original['identity']]={**original,'status':'expired','capture_job_id':'original-capture','observed_page_state':'native_window_input_unavailable',
+        'expiration_reason':'no_media_after_72_hours','expired_at':'2026-09-27T10:15:00+08:00'};sub._save(manifest)
     excluded=sub.exclude_expired_backfill(original['identity'],user_skip_authorized=True)
+    if recorded:
+        (tmp_path / "native_share_bridge.json").write_text(json.dumps({
+            "replay_catalog": {"acquisition_mode": "recorded_course"},
+        }))
     assert excluded['capture_job_id']=='original-capture' and excluded['observed_page_state']=='native_window_input_unavailable'
     assert sub.exclude_expired_backfill(original['identity'],user_skip_authorized=True)==excluded
     terminal=sub.run_once(opencli_session='test',only_identity=original['identity'])
@@ -2677,6 +2683,62 @@ def test_native_input_timeout_expired_user_skip_keeps_history_and_never_reactiva
     with pytest.raises(EnrichmentError,match='explicitly excluded'):
         sub.run_once(opencli_session='test',only_identity=original['identity'],backfill_since='2026-09-23')
     assert driver.arms==[] and driver.advances==0
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_expired_recorded_original_rechecks_history_and_capture_before_terminal_repair(tmp_path, bound):
+    payload = _history('[2026-09-23 08:44] 小花: #小程序://见势擒龙团/7qBV0CwjiqCrkHB')
+    original = parse_xiaocao_live_messages(payload)[0]
+    driver = _CaptureDriver()
+    driver.can_expire_wait = lambda identity, job, **kwargs: not bound
+    sub = XiaocaoWechatLiveSubscription(tmp_path, history_reader=lambda: payload,
+        browser_exchange=lambda _: pytest.fail("expired original must not open player"),
+        capture_driver=driver, clock=lambda: datetime.fromisoformat('2026-09-28T10:15:00+08:00'))
+    manifest = sub._load()
+    manifest['items'][original['identity']] = {
+        **original, 'status': 'expired', 'capture_job_id': 'same-capture',
+        'expiration_reason': 'no_media_after_72_hours', 'expired_at': '2026-09-27T10:15:00+08:00',
+    }
+    sub._save(manifest)
+    if bound:
+        with pytest.raises(EnrichmentError, match="unresolved capture effects"):
+            sub.run_once(opencli_session='test', only_identity=original['identity'])
+    else:
+        result = sub.run_once(opencli_session='test', only_identity=original['identity'])
+        assert result['expired_unbound_verified'] is True and result['already_completed'] is False
+        assert result['capture_job_id'] == 'same-capture'
+    assert not driver.arms and driver.advances == 0
+
+
+@pytest.mark.parametrize("tail", [
+    "", '{"job_id":"same","download_task_id":"claimed"', '{invalid}\n',
+    '{"schema_version":2,"job_id":"same","event":"armed","status":"awaiting_capture"}\n',
+])
+def test_expiry_proof_rejects_incomplete_or_invalid_capture_ledger(tmp_path, tail):
+    from xiaocao.kol.xiaocao_wechat import XiaocaoLiveCaptureDriver
+
+    ledger = tmp_path / "capture.jsonl"
+    ledger.write_text(json.dumps({"schema_version": 1, "job_id": "same",
+        "event": "armed", "status": "awaiting_capture"}) + "\n" + tail)
+    driver = XiaocaoLiveCaptureDriver(tmp_path)
+    driver._service = lambda _: SimpleNamespace(capture_store=SimpleNamespace(path=ledger))
+    assert driver.can_expire_wait("original", "same", strict=True) == (not tail)
+
+
+@pytest.mark.parametrize("binding", ["recorded_parts", "recorded_replay_binding", "expected_media_file_id",
+                                   "download_idempotency_key"])
+def test_expiry_proof_rejects_recorded_partial_or_historical_binding(tmp_path, binding):
+    from xiaocao.kol.xiaocao_wechat import XiaocaoLiveCaptureDriver
+
+    ledger = tmp_path / "capture.jsonl"
+    rows = [{"schema_version": 1, "job_id": "same", "event": "armed", "status": "awaiting_capture"},
+            {"schema_version": 1, "job_id": "same", "event": "partial", "status": "awaiting_capture",
+             binding: {"proofs": ["accepted"]}},
+            {"schema_version": 1, "job_id": "same", "event": "wait", "status": "awaiting_capture"}]
+    ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    driver = XiaocaoLiveCaptureDriver(tmp_path)
+    driver._service = lambda _: SimpleNamespace(capture_store=SimpleNamespace(path=ledger))
+    assert driver.can_expire_wait("original", "same", strict=True) is False
 
 
 @pytest.mark.parametrize('invalid',['no_authorization','not_expired','bound_item','bound_capture'])

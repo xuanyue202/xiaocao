@@ -689,9 +689,36 @@ class XiaocaoLiveCaptureDriver:
             decision_output=self.decision_output,
         )
 
-    def can_expire_wait(self, identity: str, capture_job_id: str) -> bool:
+    def can_expire_wait(self, identity: str, capture_job_id: str, *, strict: bool = False) -> bool:
         """Only retire an unbound idle capture; preserve every media/job claim."""
-        capture = self._service(identity).capture_store.latest(capture_job_id)
+        store = self._service(identity).capture_store
+        if strict:
+            try:
+                rows = []
+                with store.path.open(encoding="utf-8") as handle:
+                    for line in handle:
+                        if not line.endswith("\n"):
+                            return False
+                        row = json.loads(line)
+                        if (not isinstance(row, dict) or type(row.get("schema_version")) is not int
+                            or row["schema_version"] != 1
+                            or any(not isinstance(row.get(key), str) or not row[key]
+                                   for key in ("job_id", "event", "status"))):
+                            return False
+                        if row["job_id"] == capture_job_id:
+                            rows.append(row)
+                if any(row.get(key) for row in rows for key in (
+                    "candidate_id", "task_id", "source_job_id", "expected_source", "candidate",
+                    "native_unbound_media", "download_task_id", "download_idempotency_key",
+                    "media_path", "retained_live_observation", "recorded_parts",
+                    "recorded_replay_binding", "expected_media_file_id",
+                )):
+                    return False
+                capture = rows[-1] if rows else None
+            except (OSError, ValueError, UnicodeError):
+                return False
+        else:
+            capture = store.latest(capture_job_id)
         return bool(
             capture
             and capture.get("status") == "awaiting_capture"
@@ -2790,7 +2817,7 @@ class XiaocaoWechatLiveSubscription:
                     "reason": "direct_user_defer", "user_resume_required": True}
         if only_identity and recorded:
             original_item=manifest['items'].get(only_identity)
-            if original_item and 'catalogue_source' not in original_item and not any(original_item.get(k) for k in ('source_identity','candidate_id','media_request_observed','handoff_id')):
+            if original_item and original_item.get('manual_backfill_excluded') is not True and 'catalogue_source' not in original_item and not any(original_item.get(k) for k in ('source_identity','candidate_id','media_request_observed','handoff_id')):
                 from .recorded_flow import annotate_inventory
                 originals=annotate_inventory(parse_xiaocao_live_messages(
                     read_original_history(self.history_reader,original_item['published_at'])),
@@ -2844,6 +2871,30 @@ class XiaocaoWechatLiveSubscription:
                     manifest, item, "discovered", backfill_reason="explicit_item_resume",
                 )
             if item.get("status") in _TERMINAL:
+                expired_unbound_verified = False
+                if (item.get("status") == "expired"
+                    and item.get("manual_backfill_excluded") is not True
+                    and item.get("expiration_reason") == "no_media_after_72_hours"
+                    and item.get("expired_at")
+                    and not any(item.get(key) for key in (
+                        "source_identity", "candidate_id", "task_id", "media_request_observed", "handoff_id",
+                    ))):
+                    from .replay_catalog import verify_original
+                    verify_original(item, item["identity"], parse_xiaocao_live_messages(
+                        read_original_history(self.history_reader, item["published_at"]),
+                    ))
+                    published = datetime.fromisoformat(item["published_at"])
+                    expired_at = datetime.fromisoformat(item["expired_at"])
+                    check = getattr(self.capture_driver, "can_expire_wait", None)
+                    job = item.get("capture_job_id")
+                    expired_unbound_verified = bool(
+                        published.tzinfo is not None and expired_at.tzinfo is not None
+                        and expired_at - published >= timedelta(hours=72)
+                        and expired_at <= datetime.fromisoformat(self._now())
+                        and (not job or (check is not None and check(item["identity"], job, strict=True)))
+                    )
+                    if not expired_unbound_verified:
+                        raise EnrichmentError("expired original has unresolved capture effects")
                 return {
                     "status": "no_update",
                     "identity": item["identity"],
@@ -2853,6 +2904,11 @@ class XiaocaoWechatLiveSubscription:
                     "unsupported_application": item.get("status") == "unsupported_application",
                     **({"expired": True, "manual_backfill_excluded": item.get("manual_backfill_excluded") is True}
                        if item.get("status") == "expired" else {}),
+                    **({"expired_unbound_verified": True,
+                        "expiration_reason": item["expiration_reason"],
+                        "capture_job_id": item.get("capture_job_id"),
+                        "claim_receipt_summary": {"claim_count": 0, "receipt_count": 0, "uncertain_effect_count": 0}}
+                       if expired_unbound_verified else {}),
                 }
         if item is None:
             return {"status": "no_update"}

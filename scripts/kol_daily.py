@@ -6202,15 +6202,9 @@ def main() -> int:
                     _print({"xiaocao_catalogue": catalogue})
                 if catalogue.get("status") == "waiting":
                     exit_code = max(exit_code, 2)
-            if result.get("status") != "outside_window":
-                # Xiaocao's retained capture and handoff have priority. A companion
-                # connection prompt must never delay the primary source's work.
-                companion = _run_liuguan_local_companion()
-                if companion.get("status") != "disabled":
-                    _print({"yangsheng_capture": companion})
-                cleanup = _finish_liuguan_local_companion(result)
-                if cleanup.get("status") != "disabled":
-                    _print({"shared_capture_cleanup": cleanup})
+            # This entry owns only Xiaocao and its official-account handoffs.
+            # An installed shared descriptor is not authorization to run the
+            # paused Liuguan catalogue, ASR worker, or global backend cleanup.
             return exit_code
     if args.command == "capture-xiaocao-item":
         from xiaocao.kol.human_playback import human_capture_network_owner

@@ -413,6 +413,14 @@ upload with an uncertain side effect.
 
 ## Expired ungenerated entries
 
+An exact old repair may close as `content_terminal=expired` only after pushed
+fingerprint validation and a same-original narrow resume that rechecks the
+cached message identity, the recorded 72-hour expiry and the complete capture
+ledger. Damaged/truncated records or any historical media, partial-recording,
+download or file binding prohibit that terminal proof. Preserve the original
+failure and expiry; this closes stale repair bookkeeping, not media/Handoff.
+Explicit human exclusions keep their no-source-read fast path.
+
 User policy: skip entries older than 72 hours that still have no observed media.
 The subscription expiry gate retires unarmed or ledger-proven unbound idle waits
 as `expired`, retaining identity and receipts. Never launch an expired entry or

@@ -947,6 +947,7 @@ TARGETED_REPAIR_TESTS: dict[str, tuple[str, ...]] = {
         "tests/test_kol_recorded_recovery.py",
         "tests/test_kol_recorded_terminal_repair.py",
         "tests/test_kol_replay_catalog.py",
+        "tests/test_kol_catalogue_source.py",
         "-q",
         "-k",
         (
@@ -956,6 +957,7 @@ TARGETED_REPAIR_TESTS: dict[str, tuple[str, ...]] = {
             "exact_xiaocao_no_update_requires_completed_original or "
             "legacy_surface_selector_ignores_newer_unrelated_closure or "
             "exact_xiaocao_handoff_effect_count_tracks_receipt or "
+            "expiry_proof or paused_liuguan or "
             "native_input_timeout or "
             "native_input_reads_long_utf8_reply_without_truncation or "
             "xiaoetong_recorded_video_source_identity_is_stable or "
@@ -2840,6 +2842,20 @@ def normalize_source_result(
     summary = _progress_claim_summary(outcome)
     source_identity = f"{adapter_name}:source"
     if status == "no_update":
+        if adapter_name == "xiaocao_wechat_live" and outcome.get("expired_unbound_verified") is True:
+            if (outcome.get("terminal_status") != "expired"
+                or outcome.get("already_completed") is not False
+                or outcome.get("expiration_reason") != "no_media_after_72_hours"
+                or outcome.get("handoff_dispatched") or outcome.get("handoff_id")
+                or any(summary.values())):
+                raise ProgressContractError("Xiaocao expiry result has unresolved effects")
+            return WriterProgress.terminal(
+                item_identity=str(outcome.get("identity") or ""), stage="source_run",
+                content_terminal="expired", gray_report_terminal="not_created",
+                reminder_terminal="not_created", book_terminal="not_created",
+                knowledge_terminal="not_created", ack_status="not_applicable",
+                new_external_effect_count=0, claim_receipt_summary=summary,
+            )
         if adapter_name == "xiaocao_wechat_live" and outcome.get("handoff_dispatched") is True:
             if (outcome.get("terminal_status") != "completed"
                 or outcome.get("mailbox_outcome") not in {"created", "already_present"}
@@ -3422,6 +3438,16 @@ class ConvergenceLedger:
                 if row.get("event") == "failure_observed"
             )
             prior = WriterProgress.from_dict(observation["progress"])
+            if following.details.get("content_terminal") == "expired":
+                if (prior.failure["adapter"] != "xiaocao_wechat_live"
+                    or following.item_identity != prior.item_identity
+                    or not isinstance(outcome, Mapping)
+                    or outcome.get("identity") != prior.item_identity
+                    or outcome.get("expired_unbound_verified") is not True
+                    or outcome.get("terminal_status") != "expired"
+                    or following.details.get("new_external_effect_count") != 0
+                    or any(_claim_receipt_summary(following.details["claim_receipt_summary"]).values())):
+                    raise ProgressContractError("repair expiry result changed original target or effects")
             source_no_update = (following.status == "terminal"
                 and following.item_identity == f"{prior.failure['adapter']}:source"
                 and following.details.get("content_terminal") == "no_update"
