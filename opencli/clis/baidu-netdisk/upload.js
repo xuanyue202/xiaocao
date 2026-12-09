@@ -464,8 +464,12 @@ async function activateUploadPage(page) {
 async function recoverStalledTransfer(page, input, inspection, {continueOnly = false} = {}) {
   const surface = inspection.surfaceState;
   const row = surface?.targetUiRows?.length === 1 ? surface.targetUiRows[0] : null;
-  if (!surface?.transferQueue?.complete || surface.transferQueue.rowCount !== 1
-      || surface.transferQueue.targetCount !== 1 || surface.transferQueue.successfulCount !== 0
+  if (!surface?.transferQueue?.complete
+      || !Number.isInteger(surface.transferQueue.rowCount)
+      || !Number.isInteger(surface.transferQueue.successfulCount)
+      || surface.transferQueue.successfulCount < 0
+      || surface.transferQueue.rowCount !== surface.transferQueue.successfulCount + 1
+      || surface.transferQueue.targetCount !== 1
       || !(continueOnly
         ? row?.rowClassName?.split(' ').some(value => value === 'status-pause' || value === 'status-paused')
         : row?.rowClassName?.split(' ').includes('status-uploading'))
@@ -492,8 +496,13 @@ async function recoverStalledTransfer(page, input, inspection, {continueOnly = f
     if (panels[0].clientHeight <= 0 || panels[0].scrollHeight > panels[0].clientHeight + 2
         || !(panels[0].innerText || '').includes('仅展示本次上传任务')) return null;
     const rows = [...panels[0].querySelectorAll('.file-list')];
-    if (rows.length !== 1) return null;
-    const row = rows[0];
+    const targets = rows.filter(row => [...row.querySelectorAll('[title]')]
+      .some(node => node.title === target));
+    if (targets.length !== 1 || rows.some(row => row !== targets[0]
+        && (!row.classList.contains('status-success')
+          || ['status-uploading', 'status-pause', 'status-paused', 'status-error', 'status-failed']
+            .some(value => row.classList.contains(value))))) return null;
+    const row = targets[0];
     const names = [...row.querySelectorAll('[title]')].filter(node => node.title === target);
     if (names.length !== 1 || !visible(names[0])) return null;
     const controls = [...row.querySelectorAll('[title]')].filter(visible);

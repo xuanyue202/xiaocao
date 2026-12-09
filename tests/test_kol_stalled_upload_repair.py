@@ -73,6 +73,16 @@ def test_same_queue_repair_preserves_upload_and_never_attaches(tmp_path, monkeyp
         service.repair_stalled_upload(job, repair_authorized=True)
 
 
+def test_same_queue_repair_allows_only_successful_unrelated_rows(tmp_path, monkeypatch):
+    service, job, clock, proof, calls, _, _ = setup_upload(tmp_path, monkeypatch)
+    proof["surfaceState"]["transferQueue"].update(rowCount=2, successfulCount=1)
+    service.observe_stalled_upload(job)
+    clock[0] += timedelta(minutes=5)
+    result = service.repair_stalled_upload(job, repair_authorized=True)
+    assert result["event"] == "netdisk_stalled_upload_resumed"
+    assert sum(call.get("repair_stalled") is True for call in calls) == 1
+
+
 def test_repair_waits_for_observed_stall_and_authorization(tmp_path, monkeypatch):
     service, job, clock, _, calls, _, _ = setup_upload(tmp_path, monkeypatch)
     with pytest.raises(EnrichmentError, match='authorization'):
@@ -131,7 +141,8 @@ def test_uncertain_resume_is_never_repeated(tmp_path, monkeypatch):
     assert sum(call.get('repair_stalled') is True for call in calls) == 1
 
 
-@pytest.mark.parametrize('scenario', ['success', 'progress', 'paused_initial', 'ambiguous',
+@pytest.mark.parametrize('scenario', ['success', 'completed_sibling', 'active_sibling', 'failed_sibling',
+                                      'changed_sibling', 'conflicting_sibling', 'progress', 'paused_initial', 'ambiguous',
                                       'incomplete', 'wrong_folder', 'denied', 'error_after_pause',
                                       'continue_success', 'continue_error', 'continue_progress'])
 def test_production_adapter_only_recovers_exact_paused_transfer(scenario):

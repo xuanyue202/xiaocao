@@ -3095,8 +3095,9 @@ class NetdiskEnrichmentService:
                 and queue.get("complete") is True
                 and all(type(queue.get(key)) is int for key in
                     ("rowCount", "targetCount", "successfulCount"))
-                and queue.get("rowCount") == 1 and queue.get("targetCount") == 1
-                and queue.get("successfulCount") == 0
+                and queue.get("targetCount") == 1
+                and queue.get("successfulCount") >= 0
+                and queue.get("rowCount") == queue.get("successfulCount") + 1
                 and surface.get("targetInTransferUi") is True
                 and current["video_basename"] in row["rowText"]
                 and ((set(row["rowClassName"].split()) & {"status-pause", "status-paused"}) if paused

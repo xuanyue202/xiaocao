@@ -40,7 +40,15 @@ const row = {
 const panel = {
   clientHeight: 100, scrollHeight: scenario === 'incomplete' ? 1000 : 100,
   get innerText() { return '仅展示本次上传任务\n' + row.innerText; },
-  querySelectorAll: selector => selector === '.file-list' ? [row] : [],
+  querySelectorAll: selector => selector === '.file-list'
+    ? scenario.includes('sibling')
+      ? [row, {classList: {contains: value => (scenario === 'conflicting_sibling'
+          && ['status-success', 'status-uploading'].includes(value)) || value === (
+          scenario === 'completed_sibling' || (scenario === 'changed_sibling' && clicks === 0)
+            ? 'status-success' : scenario === 'failed_sibling' ? 'status-error' : 'status-uploading')},
+          querySelectorAll: () => []}]
+      : [row]
+    : [],
 };
 const dom = vm.createContext({
   document: {querySelectorAll: selector => selector === '.uploader-list' ? [panel] : []},
@@ -73,19 +81,21 @@ const context = vm.createContext({
   setTimeout: callback => callback(),
 });
 vm.runInContext(text.slice(start, end), context);
-const inspection = {surfaceState: {transferQueue: {complete: true, rowCount: 1, targetCount: 1, successfulCount: 0},
+const inspection = {surfaceState: {transferQueue: {complete: true,
+  rowCount: scenario.includes('sibling') ? 2 : 1, targetCount: 1,
+  successfulCount: scenario.includes('sibling') ? 1 : 0},
   targetUiRows: [{rowClassName: continueOnly ? 'status-pause file-list' : 'status-uploading file-list', progressWidths: ['0%'], rowText: target + '\n712M\n0B/s'}]}};
 let receipt;
 let failure;
 try { receipt = await context.recoverStalledTransfer(page, input, inspection, {continueOnly}); }
 catch (error) { failure = error.message; }
-if (scenario === 'success' || scenario === 'continue_success') {
+if (scenario === 'success' || scenario === 'completed_sibling' || scenario === 'continue_success') {
   assert.equal(failure, undefined);
   assert.equal(receipt[0].status, 'existing_upload_resumed');
   assert.equal(clicks, continueOnly ? 1 : 2);
 } else {
   assert(failure, 'Unsafe scenario must refuse recovery');
-  assert.equal(clicks, ['denied', 'error_after_pause'].includes(scenario) ? 1 : 0);
+  assert.equal(clicks, ['denied', 'error_after_pause', 'changed_sibling'].includes(scenario) ? 1 : 0);
 }
 assert.equal(attaches, 0);
 assert.equal(navigations, 0);

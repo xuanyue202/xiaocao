@@ -44,6 +44,10 @@ and the visible running transfer's pause control. It durably claims one recovery
 before the adapter pauses that row, verifies its paused continue control, continues
 that same row once and verifies running state. It never navigates, attaches a
 file, cancels, reconstructs an uploader or changes the original upload claim.
+Already successful unrelated queue rows may remain: the complete queue must
+have exactly one non-success row, and it must be the exact target. Recheck this
+before each native pause/continue; any other running, paused, failed or unknown
+row blocks recovery.
 This recovery is not called by ordinary sweeps. A consumed claim, uncertain
 pause/continue result, user-paused row, progress, changed source or ambiguous
 queue prohibits retry. Running readback is not cloud acceptance; keep the same
