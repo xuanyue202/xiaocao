@@ -345,6 +345,63 @@ def frozen_rights(folder):
     return freeze_split_source(folder, SPLIT_PILOT + "authorization.json", raw)
 
 
+@pytest.mark.app_simulation
+@pytest.mark.parametrize("missing_exit,reported,accepted", [
+    (True, None, True),
+    (True, 82.13, False),
+    (False, 82.13, True),
+    (False, None, False),
+    (False, 999, False),
+])
+def test_weekly_split_retains_missing_exit_without_accepting_a_net_result(
+    monkeypatch, missing_exit, reported, accepted
+):
+    from xiaocao.research import split_evidence
+
+    # Source/claim verification is covered independently; exercise the weekly
+    # cash comparison after a later sale has left no shares, but an earlier
+    # eligible exit was never observed.
+    monkeypatch.setattr(split_evidence, "verify", lambda *args: None)
+    assignment = "a" * 64
+    source = pair.encode({"assignment": {"sha256": assignment}})
+    source_hash = pair.sha(source)
+    trial = {
+        "child_id": "child", "assignment": assignment,
+        "source_sha256": source_hash, "actual": {"status": "no_submit"},
+        "entries": {cost: {"status": "model_buy", "basis": 100000, "shares": 100}
+                    for cost in pair.COSTS},
+        "arms": {cost: {"lots": [], "realized": -8213} for cost in pair.COSTS},
+        "exit_gaps": {cost: [NEXT] if missing_exit else [] for cost in pair.COSTS},
+        "entry_saving_yuan": {cost: None for cost in pair.COSTS},
+        "estimated_entry_saving_yuan": {cost: None for cost in pair.COSTS},
+        "net_difference_yuan": {cost: reported for cost in pair.COSTS},
+    }
+    asof = "2026-12-02"
+    close = {
+        "day": asof, "protocol": "app-day-limit-pair-v1", "prior_sha256": None,
+        "registration_sha256": pair.sha(pair.encode(REG)), "morning": {"status": "gap"},
+        "effects": {"0931/normal": {"entry": {"status": "expired_unfilled"}}},
+        "accounts": pair.initial_accounts(), "net_yuan": {key: 0 for key in pair.initial_accounts()},
+        "historical_gaps": [NEXT], "split_trials": {DAY: trial},
+    }
+    close["receipt_sha256"] = pair.sha(pair.encode(close))
+    contents = {
+        DAY_PAIR + "registration.json": pair.encode(REG),
+        DAY_PAIR + asof + ".close.json": pair.encode(close),
+        DAY_PAIR + "split_evidence/" + source_hash + ".json": source,
+    }
+    view = observe_day_pair(contents, dt.date.fromisoformat(asof))
+    assert view["status"] == "observed"
+    result = view["split_trials"][DAY]
+    if accepted:
+        assert result["actual"]["status"] == "no_submit"
+        assert result["net_difference_yuan"] == {cost: reported for cost in pair.COSTS}
+        assert result["exit_gaps"] == trial["exit_gaps"]
+    else:
+        assert result["actual"] == {"status": "gap", "reason": "split_difference_mismatch"}
+        assert result["net_difference_yuan"] is None
+
+
 def test_weekly_day_pair_rebuilds_evidence_and_requires_both_dispositions(tmp_path):
     from xiaocao.research.weekly_evidence import day_pair_follow_up
 

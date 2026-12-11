@@ -1234,6 +1234,7 @@ def observe_day_pair(contents, as_of):
                     raise ValueError("split_assignment_mismatch")
                 trials[day]={k:v[k] for k in ("child_id","actual","entry_saving_yuan","estimated_entry_saving_yuan","net_difference_yuan")}
                 trials[day]["assignment"] = v["assignment"]
+                trials[day]["exit_gaps"] = v.get("exit_gaps", {})
                 trials[day]["shadow_entries"] = {}
                 for cost in ("normal", "stress"):
                     entry = v["entries"].get(cost) or {}
@@ -1248,7 +1249,9 @@ def observe_day_pair(contents, as_of):
                         and actual.get("bought")==entry["shares"] and fee is not None) else None
                     pnl=0 if actual["status"]=="no_submit" else actual.get("actual_realized_net")
                     account=v["arms"][cost]
-                    diff_net=round(pnl-account["realized"]/100,2) if pnl is not None and not account["lots"] and entry["status"]!="gap" else None
+                    diff_net=round(pnl-account["realized"]/100,2) if (pnl is not None
+                        and not account["lots"] and entry["status"]!="gap"
+                        and not v.get("exit_gaps", {}).get(cost)) else None
                     if saving!=v["entry_saving_yuan"][cost] or diff_net!=v["net_difference_yuan"][cost]:raise ValueError("split_difference_mismatch")
             except (KeyError,ValueError,TypeError) as exc:
                 trials[day]=dict(child_id=v.get("child_id"),assignment=v.get("assignment"),actual={"status":"gap","reason":str(exc)},
