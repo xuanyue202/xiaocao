@@ -2,9 +2,12 @@
 import json
 import shutil
 import subprocess
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
+
+pytestmark = pytest.mark.app_simulation
 
 
 @pytest.fixture(scope="module")
@@ -38,13 +41,20 @@ if mode == "quantity-policy" {
     print(agreedQuantityCandidateIndex(original: raw, readings: readings) ?? -1)
     exit(0)
 }
+if mode == "price-policy" {
+    let raw = CommandLine.arguments[2]
+    let readings = CommandLine.arguments.dropFirst(3).map { $0 == "missing" ? nil : Optional($0) }
+    print(agreedTradePriceCandidateIndex(original: raw, readings: readings) ?? -1)
+    exit(0)
+}
 let quantity = mode.hasPrefix("quantity-")
-if quantity {
+let price = mode.hasPrefix("price-")
+if quantity || price {
     image.lockFocus()
     NSColor.black.setFill()
     NSRect(x: 0, y: 0, width: 160, height: 90).fill()
     for index in 0..<3 {
-        ("500" as NSString).draw(at: NSPoint(x: 10, y: 67 - index * 30),
+        ((price ? "7.310" : "500") as NSString).draw(at: NSPoint(x: 10, y: 67 - index * 30),
             withAttributes: [.font: NSFont.systemFont(ofSize: 16), .foregroundColor: NSColor.green])
     }
     image.unlockFocus()
@@ -52,10 +62,12 @@ if quantity {
 private let sourceImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
 private let shape = TableShape(bounds: bounds, rowCount: 3, columnCount: 1, cellCount: 3,
     readableValueCount: 0, auditComplete: !mode.hasSuffix("unaudited"),
-    columns: [TableColumn(title: quantity ? "成交数量" : "买卖标志", bounds: Bounds(x: 0, y: 0, width: 80, height: 90))],
+    columns: [TableColumn(title: price ? "成交价格" : quantity ? "成交数量" : "买卖标志", bounds: Bounds(x: 0, y: 0, width: 80, height: 90))],
     rowBounds: (0..<3).map { Bounds(x: 0, y: Double($0 * 30), width: 160, height: 30) },
     tableAttributeNames: nil, rowAttributeNames: nil)
-private let existing = mode == "quantity-empty" ? [] : quantity ? [OCRToken(text: mode == "quantity-conflict" ? "400" : "500.",
+private let existing = mode == "quantity-empty" || mode == "price-empty" ? [] : price ? [OCRToken(text: mode == "price-conflict" ? "7.320" : "7.310",
+    confidence: mode == "price-preserve" ? 0.9 : 0.3,
+    bounds: Bounds(x: 10, y: 5, width: 50, height: 15))] : quantity ? [OCRToken(text: mode == "quantity-conflict" ? "400" : "500.",
     confidence: mode == "quantity-preserve" ? 0.9 : 0.3,
     bounds: Bounds(x: 10, y: 5, width: 30, height: 15))] :
     mode == "preserve" ? [OCRToken(text: "原值", confidence: 0.9,
@@ -113,5 +125,40 @@ def test_empty_filled_quantity_does_not_acquire_single_crop_authority(cell_captu
 ])
 def test_filled_quantity_requires_two_strict_integer_reads(cell_capture, original, readings, expected):
     result = subprocess.run([str(cell_capture), "quantity-policy", original, *readings],
+                            capture_output=True, text=True, check=True, timeout=10)
+    assert int(result.stdout) == expected
+
+
+@pytest.mark.parametrize("mode,expected,confidence", [
+    ("price-recover", "7.310", None),
+    ("price-conflict", "7.320", 0.3),
+    ("price-preserve", "7.310", 0.9),
+    ("price-unaudited", "7.310", 0.3),
+])
+def test_trade_price_crop_requires_original_and_two_matching_reads(cell_capture, mode, expected, confidence):
+    result = subprocess.run([str(cell_capture), mode], capture_output=True, text=True, check=True, timeout=10)
+    first = next(x for x in json.loads(result.stdout) if x["bounds"]["y"]+x["bounds"]["height"]/2 < 30)
+    assert Decimal(first["text"]) == Decimal(expected)
+    if confidence is None:
+        assert first["confidence"] >= 0.5
+    else:
+        assert first["confidence"] == pytest.approx(confidence)
+
+
+def test_missing_trade_price_does_not_acquire_crop_authority(cell_capture):
+    result = subprocess.run([str(cell_capture), "price-empty"], capture_output=True, text=True, check=True, timeout=10)
+    assert json.loads(result.stdout) == []
+
+
+@pytest.mark.parametrize("original,readings,expected", [
+    ("7.310", ["7.31", "7.3100"], 0),
+    ("7.310", ["7.31", "missing"], -1),
+    ("7.310", ["7.31", "7.32"], -1),
+    ("7.320", ["7.31", "7.31"], -1),
+    ("7.31O", ["7.31", "7.31"], -1),
+    ("0.00", ["0.00", "0.00"], -1),
+])
+def test_trade_price_recovery_rejects_conflicts_missing_or_invalid_original(cell_capture, original, readings, expected):
+    result = subprocess.run([str(cell_capture), "price-policy", original, *readings],
                             capture_output=True, text=True, check=True, timeout=10)
     assert int(result.stdout) == expected

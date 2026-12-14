@@ -494,6 +494,14 @@ private func uniqueOrderPriceCandidateIndex(_ readings: [String?]) -> Int? {
     return selected?.index
 }
 
+private func agreedTradePriceCandidateIndex(original: String, readings: [String?]) -> Int? {
+    guard let old = strictGridOrderPrice(original), old > 0,
+          readings.count == 2, let first = readings[0], let second = readings[1],
+          let left = strictGridOrderPrice(first), let right = strictGridOrderPrice(second),
+          left == old, right == old else { return nil }
+    return 0
+}
+
 private func strictGridQuantity(_ raw: String) -> Decimal? {
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard text.range(of: #"^[0-9]+(?:\.0+)?$"#, options: .regularExpression) != nil else { return nil }
@@ -527,7 +535,7 @@ private func recoverMissingTableText(
           rows.count == shapes[0].rowCount,
           screenBounds.width > 0, screenBounds.height > 0 else { return tokens }
     let positionNumbers: Set<String> = ["当前价", "证券数量", "可卖数量"]
-    let required: Set<String> = ["证券代码", "买卖标志", "状态说明", "委托价格", "委托数量", "委托编号", "成交编号", "成交数量", "当前价", "证券数量", "可卖数量"]
+    let required: Set<String> = ["证券代码", "买卖标志", "状态说明", "委托价格", "委托数量", "委托编号", "成交编号", "成交数量", "成交价格", "当前价", "证券数量", "可卖数量"]
     for row in rows {
         for column in columns where required.contains(column.title) {
             guard let bounds = column.bounds else { continue }
@@ -551,7 +559,12 @@ private func recoverMissingTableText(
                 && strictGridOrderPrice(existing.map(\.text).joined()) == nil
             let recheckFilledQuantity = column.title == "成交数量" && !existing.isEmpty
                 && existing.contains { $0.confidence < minimumCriticalOCRConfidence }
-            guard existing.isEmpty || recheckPosition || malformedOrderPrice || recheckFilledQuantity else { continue }
+            let recheckTradePrice = column.title == "成交价格" && !existing.isEmpty
+                && existing.contains { $0.confidence < minimumCriticalOCRConfidence }
+            // Trade prices only recover an already valid positive original.
+            // Missing/malformed prices do not gain single-crop authority.
+            if column.title == "成交价格" && !recheckTradePrice { continue }
+            guard existing.isEmpty || recheckPosition || malformedOrderPrice || recheckFilledQuantity || recheckTradePrice else { continue }
             let rect = CGRect(x: (cell.x - screenBounds.x) * Double(image.width) / screenBounds.width,
                 y: (cell.y - screenBounds.y) * Double(image.height) / screenBounds.height,
                 width: cell.width * Double(image.width) / screenBounds.width,
@@ -570,7 +583,7 @@ private func recoverMissingTableText(
                 guard let enlarged = context.makeImage() else { return nil }
                 return recognizeText(image: enlarged, screenBounds: cell, smallCell: true)
             }
-            if malformedOrderPrice || recheckFilledQuantity {
+            if malformedOrderPrice || recheckFilledQuantity || recheckTradePrice {
                 let captures = [recapture(scale: 3), recapture(scale: 4)]
                 let readings: [String?] = captures.map { recovered in
                     guard let recovered, !recovered.isEmpty,
@@ -578,9 +591,14 @@ private func recoverMissingTableText(
                     else { return nil }
                     return recovered.sorted { $0.bounds.x < $1.bounds.x }.map(\.text).joined()
                 }
-                let selected = recheckFilledQuantity
-                    ? agreedQuantityCandidateIndex(original: existing.map(\.text).joined(), readings: readings)
-                    : uniqueOrderPriceCandidateIndex(readings)
+                let selected: Int?
+                if recheckTradePrice {
+                    selected = agreedTradePriceCandidateIndex(original: existing.map(\.text).joined(), readings: readings)
+                } else if recheckFilledQuantity {
+                    selected = agreedQuantityCandidateIndex(original: existing.map(\.text).joined(), readings: readings)
+                } else {
+                    selected = uniqueOrderPriceCandidateIndex(readings)
+                }
                 guard let selected,
                       let recovered = captures[selected] else { continue }
                 tokens.removeAll(where: inside)

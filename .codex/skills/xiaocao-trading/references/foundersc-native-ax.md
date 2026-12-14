@@ -369,6 +369,13 @@ the audited cell geometry. Existing tokens are retained; recovered tokens must
 remain inside that cell and meet the unchanged confidence floor. This is
 read-only capture repair, not status or side inference from previous orders.
 
+A nonempty low-confidence `成交价格` may recover only when its original text is
+a valid positive price and both 3x/4x crops of the same audited cell meet the
+original confidence floor and agree numerically with that original. Missing,
+malformed or conflicting prices stay unproved; the full Python table validator
+still decides account-snapshot admissibility. A later capture never repairs an
+earlier EOD archive or authorizes business replay.
+
 A non-empty low-confidence `成交数量` cell is reread at both 3x and 4x within
 that same audited cell. Both reads must meet the original confidence floor and
 prove the same nonnegative exact integer; a strict original integer must also
