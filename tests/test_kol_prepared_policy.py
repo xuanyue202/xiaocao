@@ -250,3 +250,30 @@ def test_replay_snapshot_cannot_enter_current_consumer(case, tmp_path):
     with pytest.raises(MorningSnapshotError, match='MORNING_LIVE_INPUT_INVALID'):
         write_warm_dispatch(facts, request_path, now=NOW.replace(minute=26))
     assert not request_path.with_suffix('.dispatch.json').exists()
+
+
+def test_new_live_conflict_before_dispatch_invalidates_prior_snapshot(case, tmp_path):
+    from tests.test_morning_snapshot import _write
+    from xiaocao.kol.morning_snapshot import MorningSnapshotError, read_current_live
+    from xiaocao.live.morning_dispatch import write_warm_dispatch
+
+    root = tmp_path / 'inbox'
+    _write(root, mode='live', session='good', observed=NOW.replace(minute=25),
+           expires=NOW.replace(minute=35))
+    snapshot = read_current_live('2026-10-23', as_of=NOW.replace(minute=25, second=30), root=root)
+    prepared, packet, facts = prepared_packet(case, defer=True, current_snapshot=snapshot)
+    packet_path = prep.write_artifact(case['root'], packet, '.packet.json')
+    facts.pop('request_sha256')
+    facts['kol_inputs'] = {'packet_path': str(packet_path),
+                           'packet_sha256': packet['packet_sha256'],
+                           'warm_worker': prepared['worker_id']}
+    facts['request_sha256'] = kol_policy.decision_sha256(facts)
+    request_path = save(case['root'] / 'late-conflict.request.json', facts)
+    bad = _write(root, mode='live', session='bad', observed=NOW.replace(minute=25),
+                 expires=NOW.replace(minute=35))
+    record = prep.read_json(bad)
+    record['message']['content_sha256'] = 'f' * 64
+    save(bad, record)
+    with pytest.raises(MorningSnapshotError, match='BOUNDARY_CHANGED'):
+        write_warm_dispatch(facts, request_path, now=NOW.replace(minute=26))
+    assert not request_path.with_suffix('.dispatch.json').exists()

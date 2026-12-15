@@ -190,30 +190,34 @@ def validate_live_decision_input(
     if not isinstance(path_value, str):
         raise MorningSnapshotError("MORNING_LIVE_INPUT_RECORD_REQUIRED")
     path = Path(path_value)
-    record = _read_record(path, expected_mode="live")
-    payload = record["message"]["payload"]
-    source = value["source"]
-    received_at = _time(record.get("received_at"))
-    acked_at = _time((record.get("ack") or {}).get("receipt", {}).get("acked_at"))
     if (
-        payload["day"] != trade_date
-        or _time(payload["observed_at"]) > as_of
-        or as_of >= _time(payload["expires_at"])
-        or received_at > as_of
-        or acked_at > as_of
-        or value.get("session") != payload["session"]
-        or value.get("revision") != payload["revision"]
-        or value.get("observed_at") != payload["observed_at"]
-        or value.get("expires_at") != payload["expires_at"]
-        or value.get("through_sec") != payload["through_sec"]
-        or value.get("views") != payload["views"]
-        or source.get("mailbox_id") != record["message"]["mailbox_id"]
-        or source.get("message_id") != record["message"]["message_id"]
-        or source.get("content_sha256") != record["message"]["content_sha256"]
-        or source.get("source_sha256") != payload["source_sha256"]
+        path.name != "current.json"
+        or len(path.parents) < 5
+        or path.parent.name != value.get("session")
+        or path.parent.parent.name != trade_date
+        or path.parent.parent.parent.name != "live"
+        or path.parent.parent.parent.parent.name != "state"
     ):
+        raise MorningSnapshotError("MORNING_LIVE_INPUT_RECORD_PATH_INVALID")
+    root = path.parents[4]
+    read_at = _time(value.get("read_at"))
+    record = _read_record(path, expected_mode="live")
+    gaps = value.get("gaps")
+    if (not isinstance(gaps, list) or any(gap != "EXPIRED" for gap in gaps)
+            or value.get("conflicts") != []):
         raise MorningSnapshotError("MORNING_LIVE_INPUT_BINDING_MISMATCH")
-    return value
+    original = _decision_input(record, path, as_of=read_at)
+    original["gaps"] = gaps
+    if original != value:
+        raise MorningSnapshotError("MORNING_LIVE_INPUT_BINDING_MISMATCH")
+    boundary = read_current_live(trade_date, as_of=as_of, root=root)
+    if (
+        boundary.get("status") != "available"
+        or boundary.get("source", {}).get("content_sha256")
+        != value["source"].get("content_sha256")
+    ):
+        raise MorningSnapshotError("MORNING_LIVE_INPUT_BOUNDARY_CHANGED")
+    return boundary
 
 
 def read_current_live(

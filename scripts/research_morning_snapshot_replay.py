@@ -37,9 +37,9 @@ def _canonical_sha256(value: object) -> str:
     ).encode("utf-8")).hexdigest()
 
 
-def _private_output(path: Path, inbox_root: Path) -> Path:
+def _private_output(path: Path) -> Path:
     resolved = path.resolve()
-    allowed = (inbox_root / "simulations").resolve()
+    allowed = (DEFAULT_INBOX / "simulations").resolve()
     if resolved != allowed and allowed not in resolved.parents:
         raise ValueError("REPLAY_PRIVATE_OUTPUT_ROOT_REQUIRED")
     return resolved
@@ -111,7 +111,7 @@ def _model_cases(path: Path, *, freeze_sha: str, request_sha: str,
 
 
 def build(args: argparse.Namespace) -> dict:
-    output_dir = _private_output(args.output_dir, args.inbox_root)
+    output_dir = _private_output(args.output_dir)
     request = _json(args.request)
     run = _json(args.run)
     rows = _rows(args.freeze)
@@ -200,7 +200,7 @@ def build(args: argparse.Namespace) -> dict:
             request_sha=request["request_sha256"], snapshot_sha=snapshot_sha,
             frozen_codes=[row["code"] for row in rows])
         model = {
-            "status": "evaluated_with_independent_remote_readback",
+            "status": "external_remote_readback_claim_bound_not_provider_verified_by_script",
             "output_path": str(args.shadow_model_output.resolve()),
             "output_file_sha256": hashlib.sha256(args.shadow_model_output.read_bytes()).hexdigest(),
             "execution_receipt": _json(args.shadow_model_output)["execution_receipt"],
@@ -314,7 +314,7 @@ def main() -> int:
         raise ValueError("REPLAY_PRIMARY_LATENCY_NOT_LISTED")
     value = build(args)
     value["report_sha256"] = _hash(value)
-    path = _private_output(args.output_dir, args.inbox_root) / (value["report_sha256"] + ".json")
+    path = _private_output(args.output_dir) / (value["report_sha256"] + ".json")
     _write(path, value)
     print(json.dumps({"path": str(path.resolve()), "report_sha256": value["report_sha256"],
                       "formal_net_effect": value["comparison"]["delta"]["formal_net_effect"]},

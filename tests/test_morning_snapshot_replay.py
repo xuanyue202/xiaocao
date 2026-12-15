@@ -53,10 +53,11 @@ def test_model_output_without_remote_readback_is_not_evaluated(tmp_path):
 def test_replay_output_must_stay_under_private_inbox(tmp_path):
     from scripts.research_morning_snapshot_replay import _private_output
 
-    allowed = tmp_path / "inbox/simulations/run"
-    assert _private_output(allowed, tmp_path / "inbox") == allowed.resolve()
+    from scripts.research_morning_snapshot_replay import DEFAULT_INBOX
+    allowed = DEFAULT_INBOX / "simulations/test-run"
+    assert _private_output(allowed) == allowed.resolve()
     with pytest.raises(ValueError, match="PRIVATE_OUTPUT_ROOT_REQUIRED"):
-        _private_output(tmp_path / "output/live/replay", tmp_path / "inbox")
+        _private_output(tmp_path / "output/live/replay")
 
 
 def test_no_orders_requires_all_explicit_terminal_containers_empty():
