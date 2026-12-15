@@ -78,6 +78,32 @@ Only a terminated pre-review-schema original EOD may use book_b_eod_review.py
 --receipt <exact> under original owner to derive local review; no APP/settlement/
 statement/research/feedback replay. book_b_eod_alert.py --receipt is notice-only.
 
+## Post-close KOL risk shadow (isolated, non-blocking)
+
+After the normal closeout and its existing delivery attempt, run the daily
+authority-zero A/B/C research seam. First call
+`research_kol_risk_shadow_daily.py prepare --date <today>`. A `no_model` result
+is a complete coverage gap; do not invent a signal. For `model_required`, send
+only the exact content-addressed request to one GPT-6 Sol xhigh current-
+applicability research worker with no repository, broker, later market, fill or
+outcome reads. Record one complete response with schema
+`xiaocao-kol-risk-shadow-response.v1`: authority 0, exact request_sha256,
+actual model/thread/assessed_at, every baseline code exactly once, action
+`keep|veto_new_buy`, reason and cited one-based view_ids, plus gaps. Then call
+`record --request <exact> --response <exact>` and always call `refresh` once to
+settle any older signal whose actual lot later closed.
+
+This is a post-close counterfactual, not a formal KOL policy or proof that the
+same model latency would have fit the opening window. The request must come from
+the immutable live revision actually observed/received/ACKed before the original
+review/first-submit boundary; never use current.json, a later revision, expired
+replacement, replay mailbox or later outcome. It writes only the private morning
+inbox shadow root, never orders, production ledgers, EOD review/digest or an
+extra notification. A proved BUY without a complete exit remains pending and the
+next EOD refresh may settle it; a candidate with no owned BUY is recorded as a
+no-fill coverage gap rather than a zero-return or pending lot. No business task
+is retried or delayed.
+
 Retry proved pre-send failures through existing shared claims/outboxes, including
 paper_eod_status_notices.jsonl and sell_result_notices.jsonl; never run status
 --push-wecom to recover an uncertain send. Retired_by_user claims stay retired,

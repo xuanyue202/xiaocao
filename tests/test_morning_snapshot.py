@@ -9,7 +9,7 @@ import pytest
 
 from xiaocao.kol.morning_snapshot import (
     MorningSnapshotError, decision_input_fingerprint, read_current_live,
-    read_replay_revision,
+    read_live_revision_as_of, read_replay_revision,
 )
 
 
@@ -106,6 +106,47 @@ def test_replay_requires_exact_explicit_revision(tmp_path):
     with pytest.raises(MorningSnapshotError, match="NOT_UNIQUE"):
         read_replay_revision(
             "2026-12-15", session="session", revision=1, as_of=NOW, root=tmp_path)
+
+
+def test_point_in_time_live_reader_uses_revisions_not_current_or_later(tmp_path):
+    current = _write(tmp_path, mode="live", revision=1, view="first")
+    revisions = current.parent / "revisions"
+    revisions.mkdir()
+    first = revisions / "00000001-first.json"
+    first.write_bytes(current.read_bytes())
+    later_current = _write(tmp_path, mode="live", revision=2,
+                           observed=NOW + timedelta(seconds=10), view="later")
+    (revisions / "00000002-later.json").write_bytes(later_current.read_bytes())
+    value = read_live_revision_as_of("2026-12-15", as_of=NOW, root=tmp_path)
+    assert value["status"] == "available" and value["revision"] == 1
+    assert value["views"][0]["view"] == "first"
+    assert "/revisions/" in value["source"]["local_record_path"]
+
+
+def test_point_in_time_live_reader_rejects_same_revision_conflict(tmp_path):
+    current = _write(tmp_path, mode="live", revision=1, view="first")
+    revisions = current.parent / "revisions"
+    revisions.mkdir()
+    (revisions / "00000001-first.json").write_bytes(current.read_bytes())
+    other_root = tmp_path / "other"
+    other = _write(other_root, mode="live", revision=1, view="conflict")
+    (revisions / "00000001-conflict.json").write_bytes(other.read_bytes())
+    result = read_live_revision_as_of("2026-12-15", as_of=NOW, root=tmp_path)
+    assert result["status"] == "conflict"
+    assert result["conflicts"] == ["SAME_REVISION_HASH_CONFLICT:s1:1"]
+
+
+def test_point_in_time_live_reader_does_not_revive_lower_revision_after_expiry(tmp_path):
+    current = _write(tmp_path, mode="live", revision=1, view="old")
+    revisions = current.parent / "revisions"
+    revisions.mkdir()
+    (revisions / "00000001-old.json").write_bytes(current.read_bytes())
+    newer = _write(tmp_path, mode="live", revision=2,
+                   observed=NOW - timedelta(seconds=5), expires=NOW, view="withdrawn")
+    (revisions / "00000002-new.json").write_bytes(newer.read_bytes())
+    result = read_live_revision_as_of("2026-12-15", as_of=NOW, root=tmp_path)
+    assert result["status"] == "unavailable"
+    assert result["gaps"] == ["LATEST_LIVE_REVISION_EXPIRED"]
 
 
 def test_decision_input_fingerprint_ignores_read_clock_and_path(tmp_path):

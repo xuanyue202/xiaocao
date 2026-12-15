@@ -1,6 +1,6 @@
 # 小草运营契约（Operating Contract, SSOT）
 
-**版本**：4.66
+**版本**：4.67
 **状态**：现行
 **适用范围**：所有 paper / 未来 real 的实盘环（live_recommend → paper_record → live_monitor → eod）与回测
 **关联实现**：`src/xiaocao/live/{safety,capital_keychain,foundersc_native_ax,foundersc_native_broker,trading_execution,book_b_live_lifecycle,book_b_live_intraday}.py`、`src/xiaocao/live/intelligence_policy.py`、`src/xiaocao/kol/{morning_snapshot,intraday_morning_input,intraday_morning_observation}.py`、`src/xiaocao/strategy/{mode_switch,trend_rules,kol_reference}.py`、`native/foundersc_ax_executor/`、`kronos_screen/scripts/{capture_signals,forward_eval,paper_record,settle_book_a,settle_book_t,decompose_pnl,quality_governor}.py`、`scripts/{book_b_live_morning,book_b_live_intraday,live_monitor,research_mode_switch_replay}.py`
@@ -435,6 +435,20 @@ KOL 断言、候选假设或报告升级为策略真值，也不替代永久参�
   降级。观察不得发布正式 KOL policy、下单、改账、重置计划、延长快照寿命、阻塞保护、
   触发通知或取得后续执行权。稀疏节点只有在快照到期前还存在原本合法的后续消费者时
   才可进入既有正式语义复核；否则只留同样无权限的观察证据，不能把已过期观点复活。
+- 2026-12-15 用户另行批准独立的 A/B/C 影子账本实验。A 原样跟随 APP Book-B 已证明
+  计划和成交；B 仅在原复核截止前已实际到达、ACK、未过期且经模型明确判定适用于该批
+  或该代码的空仓/退潮/避高风险时，反事实否决尚未认领的新买；C 对同一风险判定仅把
+  原计划手数减半并按原交易单位向下取整，且不得超过实际部分成交数量。B/C 不替补，
+  余款留现金。在线判断不得阻塞早盘；常态 deferred 可在盘后用原请求、不可变 live
+  revision 和原截止做无未来信息的隔离模型重放，但必须标明模型真实延迟未承诺，不能
+  伪造 observed/received/acked 或把晚到、更晚修订、已过期/撤回观点倒灌。最高已到版本
+  先确定后判有效期；冲突 fail-closed，不回退复活旧版本。语义响应与后续成交/退出分离
+  封存，原审核实际结束、首个认领/提交和名义上限取最早可证截止。盘后确定性账本只按
+  已证明自有成交、实际卖出和费用口径结算；有 BUY 未平仓保持 pending，无自有 BUY
+  单列 no-fill 缺口，不得显示为零收益实测；跨日部分卖出按各自实际卖出日聚合，不得
+  压到最后退出日而扭曲回撤路径。
+  三账持久、幂等、日末聚合回撤，禁止重复 event、同日排序造回撤、正式账本/订单/通知
+  变更或剩余现金再投资。正式连续序列、每个时钟敏感性和盈利反例必须分开报告。
 - 普通买入仍须原 ★E/ACTIVE-PROVISIONAL；上述小草显式模式跟随是唯一例外，
   只生成带原状态、来源 report、decision hash 的消费派生行，不改写 freeze。
   两者都继续受板块/整手/资金、行情新鲜度、涨跌停可成交性及所有交易安全门。
@@ -1015,6 +1029,7 @@ no-KOL三项纸盘挑战，共同风险与B退出，仅前向独立账本。原�
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 4.67 | 2026-12-15 | 用户批准独立 A/B/C KOL 风险影子账本；绑定原时点 live revisions、模型判断与实际成交，盘后未来盲重放不承诺真实延迟，B 否决新买、C 半仓且不替补，持续序列/时钟敏感性/盈利反例分开。 |
 | 4.66 | 2026-12-15 | 用户批准在 APP/Paper 保护完成后，以当日五分钟 live 快照做私有 authority=0 盘中观察；两账检查点、到期和合法后续消费者均 fail-closed，不新增政策、计划、交易、账本或通知权限。 |
 | 4.65 | 2026-12-07 | 用户明确KOL五项决策价值及分析者风险预算归属；新增可独立复核的analyst_judgment，按实际效果约束未解条件，保留旧模板、来源/请求、候选/资金及执行门。 |
 | 4.64 | 2026-11-13 | 早间KOL提前06:30执行已发布来源准备，来源采集保留07:30；实际5分钟派发、30分钟综合与15分钟独立审核受原09:20约束。新增原进程阶段证据、源变更检查点、故障隔离及精确worker终态，保留晚间/旧请求/交易门与单写者。 |

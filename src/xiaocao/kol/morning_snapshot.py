@@ -322,6 +322,79 @@ def read_current_live(
     return result
 
 
+def read_live_revision_as_of(
+    trade_date: str, *, as_of: datetime, root: Path = DEFAULT_ROOT,
+) -> dict[str, Any]:
+    """Read the immutable live revision that was actually available at ``as_of``.
+
+    This is a research-only point-in-time reader.  It never falls back to
+    ``current.json`` and ignores later revisions rather than backfilling them.
+    """
+    if as_of.tzinfo is None or as_of.utcoffset() is None:
+        raise MorningSnapshotError("MORNING_SNAPSHOT_AWARE_AS_OF_REQUIRED")
+    base = Path(root) / "state" / "live" / trade_date
+    paths = sorted(base.glob("*/revisions/*.json")) if base.is_dir() else []
+    arrived: dict[str, dict[int, list[tuple[Path, dict[str, Any]]]]] = {}
+    conflicts: list[str] = []
+    for path in paths:
+        try:
+            record = _read_record(path, expected_mode="live")
+            payload = record["message"]["payload"]
+            if payload["day"] != trade_date:
+                conflicts.append("WRONG_DAY")
+                continue
+            available = max(
+                _time(payload["observed_at"]), _time(record.get("received_at")),
+                _time((record.get("ack") or {}).get("receipt", {}).get("acked_at")),
+            )
+            if available <= as_of:
+                arrived.setdefault(payload["session"], {}).setdefault(
+                    payload["revision"], []).append((path, record))
+        except MorningSnapshotError as exc:
+            conflicts.append(str(exc))
+    if conflicts:
+        return {"schema_version": "xiaocao-morning-decision-input.v1", "authority": 0,
+                "status": "conflict", "mode": "live", "day": trade_date, "views": [],
+                "gaps": [], "conflicts": sorted(set(conflicts)), "read_at": as_of.isoformat()}
+    selected = []
+    superseded_or_expired = False
+    for session, revisions in arrived.items():
+        for revision, values in revisions.items():
+            hashes = {item[1]["message"]["content_sha256"] for item in values}
+            if len(hashes) != 1:
+                conflicts.append(f"SAME_REVISION_HASH_CONFLICT:{session}:{revision}")
+        if conflicts:
+            continue
+        highest = max(revisions)
+        path, record = revisions[highest][0]
+        if as_of >= _time(record["message"]["payload"]["expires_at"]):
+            superseded_or_expired = True
+            continue
+        selected.append((path, record))
+    if conflicts:
+        return {"schema_version": "xiaocao-morning-decision-input.v1", "authority": 0,
+                "status": "conflict", "mode": "live", "day": trade_date, "views": [],
+                "gaps": [], "conflicts": sorted(set(conflicts)), "read_at": as_of.isoformat()}
+    if not selected:
+        return {"schema_version": "xiaocao-morning-decision-input.v1", "authority": 0,
+                "status": "missing" if not paths else "unavailable", "mode": "live",
+                "day": trade_date, "views": [], "gaps": [
+                    "LATEST_LIVE_REVISION_EXPIRED" if superseded_or_expired
+                    else "NO_LIVE_REVISION_AS_OF"],
+                "conflicts": [], "read_at": as_of.isoformat()}
+    identities = {(item[1]["message"]["payload"]["session"],
+                   item[1]["message"]["content_sha256"]) for item in selected}
+    if len(identities) != 1:
+        return {"schema_version": "xiaocao-morning-decision-input.v1", "authority": 0,
+                "status": "conflict", "mode": "live", "day": trade_date, "views": [],
+                "gaps": [], "conflicts": ["MULTIPLE_LIVE_SESSIONS_AS_OF"],
+                "read_at": as_of.isoformat()}
+    path, record = selected[0]
+    result = _decision_input(record, path, as_of=as_of)
+    result["constraints"]["point_in_time_immutable_revision"] = True
+    return result
+
+
 def read_replay_revision(
     trade_date: str, *, session: str, revision: int, as_of: datetime,
     root: Path = DEFAULT_ROOT,
