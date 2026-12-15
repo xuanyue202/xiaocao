@@ -828,6 +828,12 @@ def _run(args, notices):
         try:
             request = _normalized_review_request(request)
             request['binding'] = checklist.binding
+            # This is an additional current, authority-zero source for the
+            # existing review model.  Production is hard-wired to current-day
+            # live state; replay has a separate explicit research-only reader.
+            from xiaocao.kol.morning_snapshot import read_current_live
+            request['xiaocao_morning_snapshot'] = read_current_live(
+                trade_date, as_of=datetime.now(ZoneInfo("Asia/Shanghai")))
             fresh = prepare_inputs(checklist, repo_root=ROOT)
             loaded = checklist.read()["items"]["kol_inputs_loaded"]
             changed = kol_inputs is None or fresh["source_fingerprint"] != kol_inputs["source_fingerprint"]

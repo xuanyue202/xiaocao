@@ -1,6 +1,7 @@
 """Conditional semantic reuse yields only a draft; never approval or business effects."""
 import copy
 from datetime import timedelta
+from pathlib import Path
 import pytest
 
 from tests.test_kol_opening_preparation import case, accept, save, request, NOW
@@ -9,7 +10,7 @@ from xiaocao.kol.prepared_policy import materialize
 from xiaocao.live import kol_policy
 
 
-def prepared_packet(case, *, defer=False, template_updates=None):
+def prepared_packet(case, *, defer=False, template_updates=None, current_snapshot=None):
     case['context']['reports'][0].update(kol_id='kol-fixture',source_published_at='2026-10-22T00:00:00Z',
                                        received_at='2026-10-22T00:01:00Z')
     case['context']['context_sha256']=prep.canonical_sha256({k:v for k,v in case['context'].items() if k!='context_sha256'})
@@ -31,6 +32,8 @@ def prepared_packet(case, *, defer=False, template_updates=None):
         freeze=dict(market_date='2026-10-23',strategy_run_id='original',strategy_sha='c'*40,
                     snapshot_sha256='b'*64,snapshot_raw_sha256='d'*64,snapshot_row_count=1,checkpoint_sha256='e'*64),
         account_risk={'status':'NORMAL','deploy_factor':1})
+    if current_snapshot is not None:
+        facts['xiaocao_morning_snapshot'] = current_snapshot
     packet=prep.opening_packet(prepared_path,case['path'],facts,now=NOW.replace(minute=26))
     facts['request_sha256']=kol_policy.decision_sha256(facts)
     return prepared,packet,facts
@@ -145,3 +148,89 @@ def test_deferred_handoff_proves_exact_request_and_retains_uncertainty(case):
     assert deferred['status']=='deferred' and deferred['known_unresolved_conditions']
     assert prep.read_json(handoff)['next_action']=='continue_original_baseline_deferred'
     with pytest.raises(ValueError,match='HASH_INVALID'):read_deferred_overlay(handoff,'f'*64)
+
+
+def test_current_snapshot_is_in_actual_model_input_not_historical_no_effect_defer(case):
+    from xiaocao.live.morning_dispatch import write_warm_dispatch
+    snapshot = {
+        'schema_version': 'xiaocao-morning-decision-input.v1', 'authority': 0,
+        'status': 'available', 'mode': 'live', 'day': '2026-10-23',
+        'session': 'live-1', 'revision': 1, 'observed_at': NOW.isoformat(),
+        'expires_at': (NOW + timedelta(minutes=10)).isoformat(), 'through_sec': 120,
+        'views': [{'topic': '模式', 'view': '跟随模式A', 'condition': '当前',
+                   'evidence': '跟随模式A'}],
+        'source': {'content_sha256': 'a' * 64}, 'read_at': NOW.isoformat(),
+        'constraints': {'policy_authority': 'none'}, 'gaps': [], 'conflicts': [],
+    }
+    prepared, packet, facts = prepared_packet(case, defer=True, current_snapshot=snapshot)
+    packet_path = prep.write_artifact(case['root'],packet,'.packet.json')
+    facts.pop('request_sha256')
+    facts['kol_inputs'] = {'packet_path': str(packet_path),
+                           'packet_sha256': packet['packet_sha256'],
+                           'warm_worker': prepared['worker_id']}
+    facts['request_sha256'] = kol_policy.decision_sha256(facts)
+    request_path = save(case['root']/'snapshot.request.json', facts)
+    dispatch_path = write_warm_dispatch(facts, request_path, now=NOW.replace(minute=26))
+    handoff = prep.read_json(dispatch_path)
+    assert handoff['next_action'] == 'dispatch_current_worker'
+    assert handoff['actual_dispatch'] == 'not_observed'
+    review_input = prep.read_json(Path(handoff['current_review_input_path']))
+    assert review_input['request_sha256'] == facts['request_sha256']
+    assert review_input['current_request']['xiaocao_morning_snapshot'] == snapshot
+    assert review_input['morning_snapshot'] == snapshot
+    assert review_input['current_request']['candidates'] == facts['candidates']
+    assert review_input['review_input_sha256'] == handoff['current_review_input_sha256']
+
+
+def test_disposable_live_cache_reaches_exact_current_model_input(case, tmp_path):
+    from tests.test_morning_snapshot import NOW as CACHE_NOW, _write
+    from xiaocao.kol.morning_snapshot import read_current_live
+    from xiaocao.live.morning_dispatch import write_warm_dispatch
+
+    _write(tmp_path / 'inbox', mode='live')
+    snapshot = read_current_live('2026-12-15', as_of=CACHE_NOW, root=tmp_path / 'inbox')
+    # The dispatch fixture has an older synthetic request date. The verified
+    # live decision input is transplanted only after the adapter has validated
+    # its mailbox/hash/ACK/freshness contract.
+    snapshot['day'] = '2026-10-23'
+    prepared, packet, facts = prepared_packet(case, defer=True, current_snapshot=snapshot)
+    packet_path = prep.write_artifact(case['root'], packet, '.packet.json')
+    facts.pop('request_sha256')
+    facts['kol_inputs'] = {'packet_path': str(packet_path),
+                           'packet_sha256': packet['packet_sha256'],
+                           'warm_worker': prepared['worker_id']}
+    facts['request_sha256'] = kol_policy.decision_sha256(facts)
+    request_path = save(case['root'] / 'disposable-live.request.json', facts)
+    dispatch = prep.read_json(write_warm_dispatch(
+        facts, request_path, now=NOW.replace(minute=26)))
+    review_input = prep.read_json(Path(dispatch['current_review_input_path']))
+    assert dispatch['next_action'] == 'dispatch_current_worker'
+    assert review_input['morning_snapshot']['source']['content_sha256'] == \
+        snapshot['source']['content_sha256']
+    assert review_input['current_request']['candidates'] == facts['candidates']
+    unsigned = {key: value for key, value in review_input.items()
+                if key != 'review_input_sha256'}
+    assert review_input['review_input_sha256'] == prep.canonical_sha256(unsigned)
+
+
+@pytest.mark.parametrize('snapshot', [
+    None,
+    {'status': 'missing', 'views': []},
+    {'status': 'available', 'views': []},
+    {'status': 'unavailable', 'views': [{'topic': 'x'}]},
+])
+def test_no_current_view_keeps_original_deferred_path(case, snapshot):
+    from xiaocao.live.morning_dispatch import write_warm_dispatch, read_deferred_overlay
+    prepared, packet, facts = prepared_packet(case, defer=True, current_snapshot=snapshot)
+    packet_path = prep.write_artifact(case['root'],packet,'.packet.json')
+    facts.pop('request_sha256')
+    facts['kol_inputs'] = {'packet_path': str(packet_path),
+                           'packet_sha256': packet['packet_sha256'],
+                           'warm_worker': prepared['worker_id']}
+    facts['request_sha256'] = kol_policy.decision_sha256(facts)
+    request_path = save(case['root']/('empty-' + str(snapshot is None) + '.request.json'), facts)
+    dispatch_path = write_warm_dispatch(facts, request_path, now=NOW.replace(minute=26))
+    handoff = prep.read_json(dispatch_path)
+    assert handoff['next_action'] == 'continue_original_baseline_deferred'
+    assert read_deferred_overlay(dispatch_path, facts['request_sha256'])['status'] == 'deferred'
+    assert 'current_review_input_path' not in handoff

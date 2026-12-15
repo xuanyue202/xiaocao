@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from xiaocao.kol.morning_snapshot import (
+    MorningSnapshotError, read_current_live, read_replay_revision,
+)
+
+
+NOW = datetime.fromisoformat("2026-12-15T09:25:54+08:00")
+
+
+def _write(root: Path, *, mode: str, session: str = "s1", revision: int = 1,
+           observed: datetime | None = None, expires: datetime | None = None,
+           view: str = "明确跟随某模式") -> Path:
+    observed = observed or NOW - timedelta(seconds=10)
+    expires = expires or NOW + timedelta(minutes=30)
+    mailbox = "xiaocao.morning.v1" if mode == "live" else "xiaocao.morning.replay.v1"
+    message = {
+        "mailbox_id": mailbox, "message_id": f"m-{mode}-{session}-{revision}",
+        "message_type": "xiaocao.morning.snapshot", "schema_version": 1,
+        "subject": "snapshot", "correlation_id": session,
+        "payload": {
+            "mode": mode, "session": session, "day": "2026-12-15",
+            "revision": revision, "observed_at": observed.isoformat(),
+            "expires_at": expires.isoformat(), "authority": 0,
+            "source_sha256": "a" * 64, "through_sec": revision * 120,
+            "views": [{"topic": "模式", "view": view, "condition": "当前",
+                       "evidence": view}],
+        },
+    }
+    body = {key: message.get(key) for key in (
+        "mailbox_id", "message_id", "message_type", "schema_version", "subject",
+        "correlation_id", "payload")}
+    message["content_sha256"] = hashlib.sha256(json.dumps(
+        body, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode()).hexdigest()
+    record = {"record_schema_version": 1, "message": message,
+              "received_at": observed.isoformat(),
+              "ack": {"status": "acked", "receipt": {
+                  "message_id": message["message_id"], "mailbox_id": mailbox,
+                  "content_sha256": message["content_sha256"],
+                  "acked_at": observed.isoformat()}}}
+    base = root / "state" / mode / "2026-12-15" / session
+    path = (base / "current.json" if mode == "live" else
+            base / "revisions" / f"{revision:08d}-{message['message_id']}.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, ensure_ascii=False))
+    return path
+
+
+def test_production_reader_only_returns_current_valid_live(tmp_path):
+    path = _write(tmp_path, mode="live")
+    value = read_current_live("2026-12-15", as_of=NOW, root=tmp_path)
+    assert value["status"] == "available" and value["mode"] == "live"
+    assert value["authority"] == 0 and value["source"]["local_record_path"] == str(path)
+    _write(tmp_path, mode="replay", session="replay")
+    assert read_current_live("2026-12-15", as_of=NOW, root=tmp_path) == value
+
+
+def test_live_reader_fails_closed_for_missing_expired_conflict_and_hash(tmp_path):
+    assert read_current_live("2026-12-15", as_of=NOW, root=tmp_path)["status"] == "missing"
+    _write(tmp_path, mode="live", expires=NOW)
+    assert read_current_live("2026-12-15", as_of=NOW, root=tmp_path)["status"] == "unavailable"
+    tmp_path2 = tmp_path / "other"
+    _write(tmp_path2, mode="live", session="a")
+    _write(tmp_path2, mode="live", session="b", view="不同观点")
+    assert read_current_live("2026-12-15", as_of=NOW, root=tmp_path2)["status"] == "conflict"
+    bad = _write(tmp_path / "bad", mode="live")
+    record = json.loads(bad.read_text())
+    record["message"]["payload"]["views"][0]["view"] = "tampered"
+    bad.write_text(json.dumps(record))
+    assert read_current_live("2026-12-15", as_of=NOW, root=tmp_path / "bad")["status"] == "unavailable"
+    future = _write(tmp_path / "future", mode="live")
+    record = json.loads(future.read_text())
+    later = (NOW + timedelta(seconds=1)).isoformat()
+    record["received_at"] = later
+    record["ack"]["receipt"]["acked_at"] = later
+    future.write_text(json.dumps(record))
+    unavailable = read_current_live("2026-12-15", as_of=NOW, root=tmp_path / "future")
+    assert unavailable["status"] == "unavailable"
+    assert unavailable["gaps"] == ["FUTURE_OR_WRONG_DAY"]
+
+
+def test_replay_requires_exact_explicit_revision(tmp_path):
+    _write(tmp_path, mode="replay", session="session", revision=2)
+    value = read_replay_revision(
+        "2026-12-15", session="session", revision=2, as_of=NOW, root=tmp_path)
+    assert value["mode"] == "replay" and value["revision"] == 2
+    with pytest.raises(MorningSnapshotError, match="NOT_UNIQUE"):
+        read_replay_revision(
+            "2026-12-15", session="session", revision=1, as_of=NOW, root=tmp_path)

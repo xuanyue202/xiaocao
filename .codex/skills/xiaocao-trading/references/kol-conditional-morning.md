@@ -55,6 +55,18 @@ feedback write leaves the original cutoff protection in force; no budget resets.
 
 Read the one original dispatch path and follow its next_action:
 
+- `dispatch_current_worker` with `current_review_input_path`: this narrow branch
+  exists only for a verified current-day live Xiaocao morning snapshot with
+  nonempty full-replacement views. Dispatch the exact provided gpt-6-sol/xhigh/
+  fork-none arguments and make the model read that immutable file. It contains
+  the request hash, frozen candidates, snapshot content/source hashes, prepared
+  conclusions, freshness/gaps/conflicts and unchanged COLD/account/risk/execution
+  constraints. Review current applicability only; do not rescan full history.
+  Replay, missing/expired/conflicting input and an empty withdrawal never enter
+  this branch. The authority-zero model assessment is not a policy, mode mapping,
+  order permission or completed review; unsupported mappings retain the original
+  deferred/baseline path.
+
 - `independently_review_prepared_draft`: use the exact review_input_path from
   prepared_policy_path for current model review. Verify review_input_sha256,
   decision/context/preparation/request bindings and current facts. It contains

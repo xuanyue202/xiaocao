@@ -80,8 +80,11 @@ its early/evening slot; only current applicability/delta is new at freeze.
 
 ## Frozen event: conditional draft, policy, current account and batch
 
-New requests bind judgment_mode=conditional_first_v2. No current-worker preload
-or post-freeze semantic dispatch. Follow [conditional-first morning](../kol-conditional-morning.md).
+New requests bind judgment_mode=conditional_first_v2. There is no speculative
+current-worker preload. A verified current-day live Xiaocao morning snapshot with
+nonempty full-replacement views may open one bounded current-only review at the
+original freeze; replay, missing/expired/conflicting input and empty withdrawal
+cannot. Follow [conditional-first morning](../kol-conditional-morning.md).
 On dispatch_path read that one artifact. independently_review_prepared_draft:
 immediately review its exact unapproved decision/current facts through the bound
 review_input_path when provided. The full context_path stays for deterministic
@@ -90,6 +93,11 @@ mandatory. continue_original_baseline_deferred: retain named unknowns, continue
 independently valid policy/baseline, no model or neutral publication. Missing,
 changed or unrepresentable conditions degrade immediately. Finish ASAP, within
 original max120 seconds and hard09:27:30; never backdate or use late output.
+dispatch_current_worker with current_review_input_path: dispatch the exact
+provided gpt-6-sol/xhigh/fork-none current-only task and require that immutable
+input hash. It contains the verified authority-zero live snapshot, exact frozen
+request/candidates, prepared conclusions and unchanged gates. Do not load replay,
+rescan full history, infer an unnamed code/mode, or treat model output as policy.
 Existing legacy warmup/request artifacts retain original09:27 and exact handler,
 with no second dispatch or budget reset. Policy completion/reuse, degradation,
 actual account allocation and order/fill proof remain separate.
