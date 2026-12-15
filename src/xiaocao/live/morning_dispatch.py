@@ -86,7 +86,10 @@ def _assemble_dispatch(request: dict, request_path: Path, *, now: datetime) -> P
         'UNKNOWN模式及账户、行情、资金、风险和精确一次门不变。这个文件不是实际dispatch或政策采用证明。'
     )
     current_snapshot = request.get('xiaocao_morning_snapshot') or {}
-    if current_snapshot.get('status') == 'available':
+    if current_snapshot.get('status') == 'available' and current_snapshot.get('views'):
+        from xiaocao.kol.morning_snapshot import validate_live_decision_input
+        current_snapshot = validate_live_decision_input(
+            current_snapshot, trade_date=request['trade_date'], as_of=now)
         message += (
             '本次原请求还带有已校验的xiaocao_morning_snapshot当前输入；必须读取其全量替换views、'
             '来源哈希、时效、缺口和冲突。它仍是authority=0，只有明确且可独立复核的冻结候选/模式映射'

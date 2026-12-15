@@ -20,13 +20,14 @@ def _write(root: Path, *, mode: str, session: str = "s1", revision: int = 1,
            view: str = "明确跟随某模式") -> Path:
     observed = observed or NOW - timedelta(seconds=10)
     expires = expires or NOW + timedelta(minutes=30)
+    day = observed.date().isoformat()
     mailbox = "xiaocao.morning.v1" if mode == "live" else "xiaocao.morning.replay.v1"
     message = {
         "mailbox_id": mailbox, "message_id": f"m-{mode}-{session}-{revision}",
         "message_type": "xiaocao.morning.snapshot", "schema_version": 1,
         "subject": "snapshot", "correlation_id": session,
         "payload": {
-            "mode": mode, "session": session, "day": "2026-12-15",
+            "mode": mode, "session": session, "day": day,
             "revision": revision, "observed_at": observed.isoformat(),
             "expires_at": expires.isoformat(), "authority": 0,
             "source_sha256": "a" * 64, "through_sec": revision * 120,
@@ -46,7 +47,7 @@ def _write(root: Path, *, mode: str, session: str = "s1", revision: int = 1,
                   "message_id": message["message_id"], "mailbox_id": mailbox,
                   "content_sha256": message["content_sha256"],
                   "acked_at": observed.isoformat()}}}
-    base = root / "state" / mode / "2026-12-15" / session
+    base = root / "state" / mode / day / session
     path = (base / "current.json" if mode == "live" else
             base / "revisions" / f"{revision:08d}-{message['message_id']}.json")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -84,7 +85,16 @@ def test_live_reader_fails_closed_for_missing_expired_conflict_and_hash(tmp_path
     future.write_text(json.dumps(record))
     unavailable = read_current_live("2026-12-15", as_of=NOW, root=tmp_path / "future")
     assert unavailable["status"] == "unavailable"
-    assert unavailable["gaps"] == ["FUTURE_OR_WRONG_DAY"]
+    assert unavailable["conflicts"] == ["FUTURE_OR_WRONG_DAY"]
+    mixed = tmp_path / "mixed"
+    _write(mixed, mode="live", session="good")
+    bad = _write(mixed, mode="live", session="bad")
+    record = json.loads(bad.read_text())
+    record["message"]["content_sha256"] = "f" * 64
+    bad.write_text(json.dumps(record))
+    result = read_current_live("2026-12-15", as_of=NOW, root=mixed)
+    assert result["status"] == "conflict" and result["views"] == []
+    assert "MORNING_SNAPSHOT_HASH_MISMATCH" in result["conflicts"]
 
 
 def test_replay_requires_exact_explicit_revision(tmp_path):

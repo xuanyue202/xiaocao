@@ -150,18 +150,14 @@ def test_deferred_handoff_proves_exact_request_and_retains_uncertainty(case):
     with pytest.raises(ValueError,match='HASH_INVALID'):read_deferred_overlay(handoff,'f'*64)
 
 
-def test_current_snapshot_is_in_actual_model_input_not_historical_no_effect_defer(case):
+def test_current_snapshot_is_in_actual_model_input_not_historical_no_effect_defer(case, tmp_path):
+    from tests.test_morning_snapshot import _write
+    from xiaocao.kol.morning_snapshot import read_current_live
     from xiaocao.live.morning_dispatch import write_warm_dispatch
-    snapshot = {
-        'schema_version': 'xiaocao-morning-decision-input.v1', 'authority': 0,
-        'status': 'available', 'mode': 'live', 'day': '2026-10-23',
-        'session': 'live-1', 'revision': 1, 'observed_at': NOW.isoformat(),
-        'expires_at': (NOW + timedelta(minutes=10)).isoformat(), 'through_sec': 120,
-        'views': [{'topic': '模式', 'view': '跟随模式A', 'condition': '当前',
-                   'evidence': '跟随模式A'}],
-        'source': {'content_sha256': 'a' * 64}, 'read_at': NOW.isoformat(),
-        'constraints': {'policy_authority': 'none'}, 'gaps': [], 'conflicts': [],
-    }
+    _write(tmp_path / 'inbox', mode='live', observed=NOW.replace(minute=25),
+           expires=NOW.replace(minute=35))
+    snapshot = read_current_live('2026-10-23', as_of=NOW.replace(minute=26),
+                                 root=tmp_path / 'inbox')
     prepared, packet, facts = prepared_packet(case, defer=True, current_snapshot=snapshot)
     packet_path = prep.write_artifact(case['root'],packet,'.packet.json')
     facts.pop('request_sha256')
@@ -183,16 +179,14 @@ def test_current_snapshot_is_in_actual_model_input_not_historical_no_effect_defe
 
 
 def test_disposable_live_cache_reaches_exact_current_model_input(case, tmp_path):
-    from tests.test_morning_snapshot import NOW as CACHE_NOW, _write
+    from tests.test_morning_snapshot import _write
     from xiaocao.kol.morning_snapshot import read_current_live
     from xiaocao.live.morning_dispatch import write_warm_dispatch
 
-    _write(tmp_path / 'inbox', mode='live')
-    snapshot = read_current_live('2026-12-15', as_of=CACHE_NOW, root=tmp_path / 'inbox')
-    # The dispatch fixture has an older synthetic request date. The verified
-    # live decision input is transplanted only after the adapter has validated
-    # its mailbox/hash/ACK/freshness contract.
-    snapshot['day'] = '2026-10-23'
+    _write(tmp_path / 'inbox', mode='live', observed=NOW.replace(minute=25),
+           expires=NOW.replace(minute=35))
+    snapshot = read_current_live('2026-10-23', as_of=NOW.replace(minute=26),
+                                 root=tmp_path / 'inbox')
     prepared, packet, facts = prepared_packet(case, defer=True, current_snapshot=snapshot)
     packet_path = prep.write_artifact(case['root'], packet, '.packet.json')
     facts.pop('request_sha256')
@@ -234,3 +228,25 @@ def test_no_current_view_keeps_original_deferred_path(case, snapshot):
     assert handoff['next_action'] == 'continue_original_baseline_deferred'
     assert read_deferred_overlay(dispatch_path, facts['request_sha256'])['status'] == 'deferred'
     assert 'current_review_input_path' not in handoff
+
+
+def test_replay_snapshot_cannot_enter_current_consumer(case, tmp_path):
+    from tests.test_morning_snapshot import _write
+    from xiaocao.kol.morning_snapshot import MorningSnapshotError, read_replay_revision
+    from xiaocao.live.morning_dispatch import write_warm_dispatch
+
+    _write(tmp_path / 'inbox', mode='replay', session='r1',
+           observed=NOW.replace(minute=25), expires=NOW.replace(minute=35))
+    replay = read_replay_revision('2026-10-23', session='r1', revision=1,
+                                  as_of=NOW.replace(minute=26), root=tmp_path / 'inbox')
+    prepared, packet, facts = prepared_packet(case, defer=True, current_snapshot=replay)
+    packet_path = prep.write_artifact(case['root'], packet, '.packet.json')
+    facts.pop('request_sha256')
+    facts['kol_inputs'] = {'packet_path': str(packet_path),
+                           'packet_sha256': packet['packet_sha256'],
+                           'warm_worker': prepared['worker_id']}
+    facts['request_sha256'] = kol_policy.decision_sha256(facts)
+    request_path = save(case['root'] / 'replay.request.json', facts)
+    with pytest.raises(MorningSnapshotError, match='MORNING_LIVE_INPUT_INVALID'):
+        write_warm_dispatch(facts, request_path, now=NOW.replace(minute=26))
+    assert not request_path.with_suffix('.dispatch.json').exists()

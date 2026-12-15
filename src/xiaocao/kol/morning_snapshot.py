@@ -169,6 +169,53 @@ def _decision_input(record: dict[str, Any], path: Path, *, as_of: datetime) -> d
     }
 
 
+def validate_live_decision_input(
+    value: Any, *, trade_date: str, as_of: datetime
+) -> dict[str, Any]:
+    """Re-read and bind the local live record at the actual model boundary."""
+    if not isinstance(value, dict) or not isinstance(value.get("source"), dict):
+        raise MorningSnapshotError("MORNING_LIVE_INPUT_INVALID")
+    if (
+        value.get("schema_version") != "xiaocao-morning-decision-input.v1"
+        or value.get("authority") != 0
+        or isinstance(value.get("authority"), bool)
+        or value.get("status") != "available"
+        or value.get("mode") != "live"
+        or value.get("day") != trade_date
+        or as_of.tzinfo is None
+        or as_of.utcoffset() is None
+    ):
+        raise MorningSnapshotError("MORNING_LIVE_INPUT_INVALID")
+    path_value = value["source"].get("local_record_path")
+    if not isinstance(path_value, str):
+        raise MorningSnapshotError("MORNING_LIVE_INPUT_RECORD_REQUIRED")
+    path = Path(path_value)
+    record = _read_record(path, expected_mode="live")
+    payload = record["message"]["payload"]
+    source = value["source"]
+    received_at = _time(record.get("received_at"))
+    acked_at = _time((record.get("ack") or {}).get("receipt", {}).get("acked_at"))
+    if (
+        payload["day"] != trade_date
+        or _time(payload["observed_at"]) > as_of
+        or as_of >= _time(payload["expires_at"])
+        or received_at > as_of
+        or acked_at > as_of
+        or value.get("session") != payload["session"]
+        or value.get("revision") != payload["revision"]
+        or value.get("observed_at") != payload["observed_at"]
+        or value.get("expires_at") != payload["expires_at"]
+        or value.get("through_sec") != payload["through_sec"]
+        or value.get("views") != payload["views"]
+        or source.get("mailbox_id") != record["message"]["mailbox_id"]
+        or source.get("message_id") != record["message"]["message_id"]
+        or source.get("content_sha256") != record["message"]["content_sha256"]
+        or source.get("source_sha256") != payload["source_sha256"]
+    ):
+        raise MorningSnapshotError("MORNING_LIVE_INPUT_BINDING_MISMATCH")
+    return value
+
+
 def read_current_live(
     trade_date: str, *, as_of: datetime, root: Path = DEFAULT_ROOT
 ) -> dict[str, Any]:
@@ -185,7 +232,8 @@ def read_current_live(
     base = Path(root) / "state" / "live" / trade_date
     paths = sorted(base.glob("*/current.json")) if base.is_dir() else []
     valid: list[tuple[Path, dict[str, Any]]] = []
-    failures: list[str] = []
+    unavailable: list[str] = []
+    integrity_failures: list[str] = []
     for path in paths:
         try:
             record = _read_record(path, expected_mode="live")
@@ -194,19 +242,26 @@ def read_current_live(
             acked_at = _time((record.get("ack") or {}).get("receipt", {}).get("acked_at"))
             if (payload["day"] != trade_date or _time(payload["observed_at"]) > as_of
                     or received_at > as_of or acked_at > as_of):
-                failures.append("FUTURE_OR_WRONG_DAY")
+                integrity_failures.append("FUTURE_OR_WRONG_DAY")
             elif as_of >= _time(payload["expires_at"]):
-                failures.append("EXPIRED")
+                unavailable.append("EXPIRED")
             else:
                 valid.append((path, record))
         except MorningSnapshotError as exc:
-            failures.append(str(exc))
+            integrity_failures.append(str(exc))
+    if integrity_failures:
+        return {
+            "schema_version": "xiaocao-morning-decision-input.v1", "authority": 0,
+            "status": "conflict" if valid else "unavailable", "mode": "live",
+            "day": trade_date, "views": [], "gaps": sorted(set(unavailable)),
+            "conflicts": sorted(set(integrity_failures)), "read_at": as_of.isoformat(),
+        }
     if not valid:
         return {
             "schema_version": "xiaocao-morning-decision-input.v1", "authority": 0,
             "status": "missing" if not paths else "unavailable", "mode": "live",
             "day": trade_date, "views": [],
-            "gaps": sorted(set(failures or ["NO_CURRENT_LIVE_SNAPSHOT"])),
+            "gaps": sorted(set(unavailable or ["NO_CURRENT_LIVE_SNAPSHOT"])),
             "conflicts": [], "read_at": as_of.isoformat(),
         }
     identities = {
@@ -223,7 +278,9 @@ def read_current_live(
             ], "read_at": as_of.isoformat(),
         }
     path, record = valid[0]
-    return _decision_input(record, path, as_of=as_of)
+    result = _decision_input(record, path, as_of=as_of)
+    result["gaps"] = sorted(set(unavailable))
+    return result
 
 
 def read_replay_revision(

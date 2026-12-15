@@ -31,6 +31,20 @@ def _rows(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
+def _canonical_sha256(value: object) -> str:
+    return hashlib.sha256(json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")).hexdigest()
+
+
+def _private_output(path: Path, inbox_root: Path) -> Path:
+    resolved = path.resolve()
+    allowed = (inbox_root / "simulations").resolve()
+    if resolved != allowed and allowed not in resolved.parents:
+        raise ValueError("REPLAY_PRIVATE_OUTPUT_ROOT_REQUIRED")
+    return resolved
+
+
 def _freeze(rows: list[dict], run: dict) -> dict:
     receipt = run["strategy_adjudication"]["freeze"]
     if receipt["snapshot_row_count"] != len(rows):
@@ -53,6 +67,23 @@ def _effects(case: dict) -> dict:
 def _model_cases(path: Path, *, freeze_sha: str, request_sha: str,
                  snapshot_sha: str | None, frozen_codes: list[str]) -> tuple[dict, dict, dict]:
     value = _json(path)
+    receipt = value.get("execution_receipt")
+    if not isinstance(receipt, dict):
+        raise ValueError("REPLAY_MODEL_EXECUTION_RECEIPT_REQUIRED")
+    unsigned_receipt = {key: item for key, item in receipt.items() if key != "receipt_sha256"}
+    if (
+        receipt.get("schema_version") != "codex-shadow-model-readback.v1"
+        or receipt.get("authority") != 0
+        or receipt.get("actual_dispatch") != "observed"
+        or receipt.get("provider") != "codex_remote"
+        or not isinstance(receipt.get("thread_id"), str)
+        or not isinstance(receipt.get("turn_id"), str)
+        or not isinstance(receipt.get("model"), str)
+        or receipt.get("reasoning_effort") != "xhigh"
+        or receipt.get("readback") != "independent_codex_remote_thread_turn"
+        or receipt.get("receipt_sha256") != _canonical_sha256(unsigned_receipt)
+    ):
+        raise ValueError("REPLAY_MODEL_EXECUTION_RECEIPT_INVALID")
     cases = value.get("cases")
     if not isinstance(cases, list) or len(cases) != 2:
         raise ValueError("REPLAY_MODEL_TWO_CASES_REQUIRED")
@@ -73,10 +104,14 @@ def _model_cases(path: Path, *, freeze_sha: str, request_sha: str,
     delta = value.get("delta")
     if not isinstance(delta, dict) or delta.get("authority") != 0:
         raise ValueError("REPLAY_MODEL_DELTA_INVALID")
+    result_sha = _canonical_sha256({"cases": cases, "delta": delta})
+    if receipt.get("result_object_sha256") != result_sha:
+        raise ValueError("REPLAY_MODEL_RESULT_READBACK_MISMATCH")
     return by_name["A"], by_name["B"], delta
 
 
 def build(args: argparse.Namespace) -> dict:
+    output_dir = _private_output(args.output_dir, args.inbox_root)
     request = _json(args.request)
     run = _json(args.run)
     rows = _rows(args.freeze)
@@ -90,19 +125,31 @@ def build(args: argparse.Namespace) -> dict:
     recording_start = datetime.fromisoformat(args.recording_start)
     if decision_at.tzinfo is None or recording_start.tzinfo is None:
         raise ValueError("REPLAY_AWARE_CLOCK_REQUIRED")
-    revisions = []
-    revision = 1
-    while True:
+    dates = {
+        args.date, request.get("trade_date"), run.get("trade_date"), freeze.get("market_date"),
+        decision_at.astimezone(TZ).date().isoformat(),
+        recording_start.astimezone(TZ).date().isoformat(),
+        *(row.get("date") for row in rows),
+    }
+    if dates != {args.date}:
+        raise ValueError("REPLAY_DATE_BINDING_MISMATCH")
+    revision_dir = (args.inbox_root / "state" / "replay" / args.date
+                    / args.session / "revisions")
+    revision_numbers = []
+    for path in sorted(revision_dir.glob("*.json")):
         try:
-            snapshot = read_replay_revision(
-                args.date, session=args.session, revision=revision, as_of=decision_at,
-                root=args.inbox_root)
-        except ValueError as exc:
-            if "NOT_UNIQUE" in str(exc):
-                break
-            raise
-        revisions.append(snapshot)
-        revision += 1
+            revision_numbers.append(int(path.name.split("-", 1)[0]))
+        except (ValueError, IndexError) as exc:
+            raise ValueError("REPLAY_REVISION_FILENAME_INVALID") from exc
+    if not revision_numbers or revision_numbers != list(range(1, len(revision_numbers) + 1)):
+        raise ValueError("REPLAY_REVISION_SEQUENCE_INVALID")
+    revisions = [read_replay_revision(
+        args.date, session=args.session, revision=revision, as_of=decision_at,
+        root=args.inbox_root) for revision in revision_numbers]
+    source_shas = {snapshot["source"]["source_sha256"] for snapshot in revisions}
+    through = [float(snapshot["through_sec"]) for snapshot in revisions]
+    if len(source_shas) != 1 or any(right <= left for left, right in zip(through, through[1:])):
+        raise ValueError("REPLAY_REVISION_CHAIN_INVALID")
     if not revisions:
         raise ValueError("REPLAY_REVISIONS_REQUIRED")
     scenarios = []
@@ -132,7 +179,16 @@ def build(args: argparse.Namespace) -> dict:
             "boundary_uncertain": boundary,
         })
     policy = kol_policy.load_decision(args.policy_root, "B", "live", decision_at)
-    baseline = adjudicate_book_b(rows, policy, freeze=freeze, runtime="live").receipt
+    recomputed = adjudicate_book_b(rows, policy, freeze=freeze, runtime="live").receipt
+    baseline = run["strategy_adjudication"]
+    if (
+        baseline.get("freeze") != freeze
+        or baseline.get("strategy_semantics_sha256") != recomputed.get("strategy_semantics_sha256")
+        or baseline.get("baseline_codes") != recomputed.get("baseline_codes")
+        or baseline.get("strategy_codes") != recomputed.get("strategy_codes")
+        or baseline.get("rows") != recomputed.get("rows")
+    ):
+        raise ValueError("REPLAY_ACTUAL_BASELINE_MISMATCH")
     primary = selected_by_latency[args.primary_latency]
     snapshot_sha = primary["source"]["content_sha256"] if primary else None
     if args.shadow_model_output is None:
@@ -144,8 +200,10 @@ def build(args: argparse.Namespace) -> dict:
             request_sha=request["request_sha256"], snapshot_sha=snapshot_sha,
             frozen_codes=[row["code"] for row in rows])
         model = {
-            "status": "evaluated", "output_path": str(args.shadow_model_output.resolve()),
+            "status": "evaluated_with_independent_remote_readback",
+            "output_path": str(args.shadow_model_output.resolve()),
             "output_file_sha256": hashlib.sha256(args.shadow_model_output.read_bytes()).hexdigest(),
+            "execution_receipt": _json(args.shadow_model_output)["execution_receipt"],
             "baseline": case_a, "with_snapshot": case_b, "reported_delta": delta,
         }
     effects_a = _effects(case_a) if case_a else None
@@ -189,7 +247,7 @@ def build(args: argparse.Namespace) -> dict:
         "schema_version": "xiaocao-morning-replay.v1", "authority": 0,
         "isolation": {
             "formal_context_written": False, "policy_published": False,
-            "order_or_notification_written": False, "output_root": str(args.output_dir.resolve()),
+            "order_or_notification_written": False, "output_root": str(output_dir),
         },
         "bindings": {
             "trade_date": args.date, "request_path": str(args.request.resolve()),
@@ -204,12 +262,35 @@ def build(args: argparse.Namespace) -> dict:
         "scenarios": scenarios,
         "shadow_model": model,
         "comparison": comparison,
-        "actual_execution": {
-            "app_status": run["status"], "app_reason": run["reason"],
-            "plan_count": len(run.get("final_plans") or []),
-            "execution_receipt_count": len(run.get("execution_receipts") or []),
-            "orders_and_fills": "none_recorded",
-        },
+        "actual_execution": _actual_execution(run),
+    }
+
+
+def _actual_execution(run: dict) -> dict:
+    final_plan = run.get("final_plan")
+    plan_orders = final_plan.get("orders") if isinstance(final_plan, dict) else None
+    decision_orders = ([row.get("order") for row in final_plan.get("decisions", [])]
+                       if isinstance(final_plan, dict) else None)
+    execution_receipts = run.get("execution_receipts")
+    submissions = run.get("submission_observations")
+    exact_none = (
+        run.get("status") == "no_action"
+        and run.get("plan_count") == 0
+        and plan_orders == []
+        and isinstance(decision_orders, list) and all(order is None for order in decision_orders)
+        and execution_receipts == [] and submissions == []
+        and run.get("order_wait") is None and run.get("persisted_plan_ids") == []
+        and run.get("open_plan_reconciliations") == []
+    )
+    return {
+        "app_status": run.get("status"), "app_reason": run.get("reason"),
+        "plan_count": run.get("plan_count"),
+        "final_plan_order_count": len(plan_orders) if isinstance(plan_orders, list) else None,
+        "execution_receipt_count": (
+            len(execution_receipts) if isinstance(execution_receipts, list) else None),
+        "submission_observation_count": (
+            len(submissions) if isinstance(submissions, list) else None),
+        "orders_and_fills": "none_recorded" if exact_none else "unknown_or_present",
     }
 
 
@@ -233,7 +314,7 @@ def main() -> int:
         raise ValueError("REPLAY_PRIMARY_LATENCY_NOT_LISTED")
     value = build(args)
     value["report_sha256"] = _hash(value)
-    path = args.output_dir / (value["report_sha256"] + ".json")
+    path = _private_output(args.output_dir, args.inbox_root) / (value["report_sha256"] + ".json")
     _write(path, value)
     print(json.dumps({"path": str(path.resolve()), "report_sha256": value["report_sha256"],
                       "formal_net_effect": value["comparison"]["delta"]["formal_net_effect"]},
