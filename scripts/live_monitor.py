@@ -939,6 +939,33 @@ def _decision_packet(statuses: list[dict], snapshot: dict) -> dict:
     }
 
 
+def _persist_optional_paper_protective_receipt(
+    args: argparse.Namespace, *, trade_date: str, started_at: datetime,
+    decision: dict, risk_receipt: dict, automation_identity: dict | None,
+) -> None:
+    phase = args.post_protection_phase
+    if phase is None:
+        return
+    try:
+        from xiaocao.kol.intraday_morning_input import write_paper_protective_receipt
+        path = write_paper_protective_receipt(
+            repo_root=ROOT, trade_date=trade_date, phase=phase,
+            automation_identity=automation_identity or {},
+            started_at=started_at, completed_at=datetime.now(A_SHARE_TZ),
+            decision=decision, risk_receipt=risk_receipt,
+        )
+        print(json.dumps({"paper_protective_receipt_status": "recorded",
+                          "paper_protective_receipt_path": str(path),
+                          "paper_protective_receipt_sha256": path.stem},
+                         ensure_ascii=False, sort_keys=True))
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+        # This authority-zero support receipt is never allowed to turn a
+        # completed protective business branch into a retryable failure.
+        print(json.dumps({"paper_protective_receipt_status": "unavailable",
+                          "reason": str(exc) or type(exc).__name__},
+                         ensure_ascii=False, sort_keys=True), file=sys.stderr)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--code", help="只检查指定 code")
@@ -948,12 +975,15 @@ def main() -> None:
                         help="禁用卖出结果通知（保留 stdout + alerts.jsonl）")
     parser.add_argument("--execute-sells", action="store_true",
                         help="触发 T+1 止损时执行模拟卖出，更新 positions/account/trades")
+    parser.add_argument("--post-protection-phase", choices=["opening", "sparse"],
+                        help="after a successful Book-B run, bind its journal and risk receipt")
     args = parser.parse_args()
+    run_started_at = datetime.now(A_SHARE_TZ)
 
     today_iso = _date.today().isoformat()
     from xiaocao.automation_run import validate_monitor_scheduler
     try:
-        validate_monitor_scheduler(date=today_iso)
+        automation_identity = validate_monitor_scheduler(date=today_iso)
     except ValueError as exc:
         print(json.dumps({"status":"blocked", "reason":str(exc)}, sort_keys=True), file=sys.stderr)
         raise SystemExit(2)
@@ -985,20 +1015,26 @@ def main() -> None:
         positions = [p for p in positions if p.get("code") == args.code]
     if not positions:
         snapshot = _write_holdings_snapshot([], book=book)
-        _record_paper_account_risk(client, book=book)
+        risk_receipt = _record_paper_account_risk(client, book=book)
         print(f"No open Book {book} positions in {POSITIONS_FILE.relative_to(ROOT)}")
         print(
             f"Account: cash={snapshot['cash']:.2f}, "
             f"equity={snapshot['total_equity_after_exit_fee']:.2f}, "
             f"open_positions=0"
         )
-        journal.append_decision(
+        decision = journal.append_decision(
             automation="live_monitor" if book == "B" else "live_monitor_book_t",
             market_date=today_iso,
             path=OUT_DIR / "decision_journal.jsonl",
             deterministic=_decision_packet([], snapshot),
             posture={},
         )
+        if book == "B":
+            _persist_optional_paper_protective_receipt(
+                args, trade_date=today_iso, started_at=run_started_at,
+                decision=decision, risk_receipt=risk_receipt,
+                automation_identity=automation_identity,
+            )
         return
 
     market_context = _market_sentiment_context(client)
@@ -1138,7 +1174,7 @@ def main() -> None:
     else:
         print(f"\nNo sell triggers. {sum(1 for p in positions)} position(s) holding.")
     snapshot = _write_holdings_snapshot(statuses, book=book)
-    _record_paper_account_risk(client, book=book)
+    risk_receipt = _record_paper_account_risk(client, book=book)
     print(
         f"Holdings snapshot: cash={snapshot['cash']:.2f}, "
         f"holdings_value={snapshot['liquidation_value_after_fee']:.2f}, "
@@ -1146,7 +1182,7 @@ def main() -> None:
         f"open_positions={snapshot['open_positions']} -> "
         f"{_holdings_file(book).relative_to(ROOT)}"
     )
-    journal.append_decision(
+    decision = journal.append_decision(
         automation="live_monitor" if book == "B" else "live_monitor_book_t",
         market_date=today_iso,
         path=OUT_DIR / "decision_journal.jsonl",
@@ -1160,6 +1196,12 @@ def main() -> None:
             "limit_down_count": market_context.get("limit_down_count"),
         },
     )
+    if book == "B":
+        _persist_optional_paper_protective_receipt(
+            args, trade_date=today_iso, started_at=run_started_at,
+            decision=decision, risk_receipt=risk_receipt,
+            automation_identity=automation_identity,
+        )
 
 
 if __name__ == "__main__":

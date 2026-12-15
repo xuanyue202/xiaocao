@@ -60,6 +60,41 @@ def _content_sha256(message: dict[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def decision_input_fingerprint(value: dict[str, Any]) -> str:
+    """Stable semantic identity for a live decision input.
+
+    Read clocks and local paths are intentionally excluded.  A new full
+    replacement, withdrawal/expiry, or integrity conflict changes the digest;
+    merely observing the same record at a later sparse checkpoint does not.
+    """
+    source = value.get("source") if isinstance(value.get("source"), dict) else {}
+    stable = {
+        "schema_version": value.get("schema_version"),
+        "authority": value.get("authority"),
+        "status": value.get("status"),
+        "mode": value.get("mode"),
+        "day": value.get("day"),
+        "session": value.get("session"),
+        "revision": value.get("revision"),
+        "observed_at": value.get("observed_at"),
+        "expires_at": value.get("expires_at"),
+        "through_sec": value.get("through_sec"),
+        "views": value.get("views", []),
+        "source": {
+            field: source.get(field)
+            for field in (
+                "mailbox_id", "message_id", "content_sha256", "source_sha256",
+            )
+        },
+        "gaps": value.get("gaps", []),
+        "conflicts": value.get("conflicts", []),
+    }
+    encoded = json.dumps(
+        stable, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def _read_record(path: Path, *, expected_mode: str) -> dict[str, Any]:
     if path.is_symlink() or not path.is_file():
         raise MorningSnapshotError("MORNING_SNAPSHOT_REGULAR_FILE_REQUIRED")

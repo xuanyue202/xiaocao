@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from xiaocao.kol.morning_snapshot import (
-    MorningSnapshotError, read_current_live, read_replay_revision,
+    MorningSnapshotError, decision_input_fingerprint, read_current_live,
+    read_replay_revision,
 )
 
 
@@ -105,3 +106,26 @@ def test_replay_requires_exact_explicit_revision(tmp_path):
     with pytest.raises(MorningSnapshotError, match="NOT_UNIQUE"):
         read_replay_revision(
             "2026-12-15", session="session", revision=1, as_of=NOW, root=tmp_path)
+
+
+def test_decision_input_fingerprint_ignores_read_clock_and_path(tmp_path):
+    _write(tmp_path, mode="live")
+    first = read_current_live("2026-12-15", as_of=NOW, root=tmp_path)
+    later = read_current_live(
+        "2026-12-15", as_of=NOW + timedelta(seconds=30), root=tmp_path
+    )
+    later["source"]["local_record_path"] = "/different/private/path/current.json"
+    assert decision_input_fingerprint(first) == decision_input_fingerprint(later)
+
+
+def test_decision_input_fingerprint_changes_on_replacement_and_expiry(tmp_path):
+    path = _write(tmp_path, mode="live", expires=NOW + timedelta(seconds=5))
+    available = read_current_live("2026-12-15", as_of=NOW, root=tmp_path)
+    expired = read_current_live(
+        "2026-12-15", as_of=NOW + timedelta(seconds=5), root=tmp_path
+    )
+    assert decision_input_fingerprint(available) != decision_input_fingerprint(expired)
+    path.unlink()
+    _write(tmp_path, mode="live", revision=2, view="完整替换后的观点")
+    replacement = read_current_live("2026-12-15", as_of=NOW, root=tmp_path)
+    assert decision_input_fingerprint(available) != decision_input_fingerprint(replacement)

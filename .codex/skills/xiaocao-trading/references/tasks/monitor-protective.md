@@ -4,7 +4,7 @@ Select the exact scheduler role; first action is already prescribed in its promp
 
 | Role | Original process / order | Authority |
 |---|---|---|
-| xiaocao-intraday-monitor | live_monitor.py --execute-sells once; after terminal book_b_live_intraday.py --date today --phase opening --execute-sells once | Opening protection; paper then APP |
+| xiaocao-intraday-monitor | live_monitor.py --execute-sells --post-protection-phase opening once; after terminal book_b_live_intraday.py --date today --phase opening --execute-sells once | Opening protection; paper then APP |
 | xiaocao-intraday-risk-precheck-1425 | book_b_live_precheck_startup.sh once at14:18 prewake | Launcher gates14:25, paper then APP even on failure |
 | xiaocao-intraday-monitor-1455 | book_b_live_closing_startup.sh once at14:38 prewake | Launcher gates14:45, APP then paper even on failure |
 
@@ -18,9 +18,12 @@ references; don't put planning/source scans before it.
 
 Read [shared contract](../automation-context.md), Contract §4/§6 and matching
 [automation-intraday.md](../automation-intraday.md) branch. Use only already-valid
-KOL policy through normal consumers. No KOL context/report/preparation status,
-source refresh, semantic dispatch/publication or analysis writes on dense,
-precheck or closing tasks. Why: support work cannot consume protective exit time.
+KOL policy through normal consumers. Before both business branches terminate,
+no KOL context/report/preparation status, source refresh, semantic dispatch/
+publication or analysis write is allowed. Precheck and closing never add such
+work. Opening may run only the private authority-zero post-protection observer
+defined below, with no policy or execution effect. Why: support work cannot
+consume protective exit time.
 
 Current account-bound owned lots/sellable, T+1, market/liquidity, capital keys,
 plan identity/claim and exact native readback govern SELL. Ordinary soft exits
@@ -46,11 +49,36 @@ WHY is in Contract and BOOK_B_WORKFLOW, not a second strategy rule here.
 
 ## After both business branches
 
-Opening owner runs research_book_b_forward.py --phase monitor --checkpoint-phase
-opening once. Precheck/closing launchers already run their research branch:
-do not add another call. A control no-op/duplicate/non-trading/rejected checkpoint
-has no acquisition; an authorized business no_action/NO_OWNED_LOTS still may
-advance the original research. Keep original phase; only closing models soft exits.
+After the opening Paper and APP business branches have both reached their actual
+terminal or exact unresolved readback, the opening owner materializes one
+private authority-zero Xiaocao morning input with
+`kol_intraday_morning_input.py --date today --phase opening`, appending the exact
+current Paper output's `--paper-receipt` and `--paper-receipt-sha256` plus the
+exact current APP archive output's `--app-checkpoint`, `--app-run-id`, and
+computed `--app-checkpoint-sha256`. Never discover or substitute a latest file.
+This side observer
+is non-blocking: it reads only a current verified live snapshot plus the
+producer-bound Paper terminal/risk receipt and APP phase receipt from the same
+verified Automation/Thread. If the input
+is still fresh, the task model may assess holdings, risk and unexecuted plans and
+first reads the exact schema with
+`kol_intraday_morning_observation.py --input <path> --print-template`, then records
+the completed `assessment_template` JSON through the same command without
+`--print-template`; the printed envelope includes the full bound input so the model
+must actually evaluate its views and separate APP/Paper checkpoints. Replace both
+the actual model and current Thread placeholders; the record must
+state `formal_policy_effect=none` and `execution_effect=none`.  It never delays or
+replays protection, publishes a policy, changes a plan, extends snapshot validity,
+or writes a trading ledger.  Missing, expired, replay, conflicted or stale inputs
+remain an explicit no-effect gap.  Sparse formal semantic work and independent
+review retain their separate existing claim/publication boundary.
+
+After that bounded fresh-input attempt, opening owner runs
+research_book_b_forward.py --phase monitor --checkpoint-phase opening once.
+Precheck/closing launchers already run their research branch: do not add another
+call. A control no-op/duplicate/non-trading/rejected checkpoint has no acquisition;
+an authorized business no_action/NO_OWNED_LOTS still may advance the original
+research. Keep original phase; only closing models soft exits.
 
 Check original branch receipts, lots/orders/fills and native_readback_evidence.
 Retry proved pre-send pending WeCom notices through existing outboxes; retain

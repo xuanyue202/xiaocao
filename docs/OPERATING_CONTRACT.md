@@ -1,9 +1,9 @@
 # 小草运营契约（Operating Contract, SSOT）
 
-**版本**：4.65
+**版本**：4.66
 **状态**：现行
 **适用范围**：所有 paper / 未来 real 的实盘环（live_recommend → paper_record → live_monitor → eod）与回测
-**关联实现**：`src/xiaocao/live/{safety,capital_keychain,foundersc_native_ax,foundersc_native_broker,trading_execution,book_b_live_lifecycle,book_b_live_intraday}.py`、`src/xiaocao/live/intelligence_policy.py`、`src/xiaocao/strategy/{mode_switch,trend_rules,kol_reference}.py`、`native/foundersc_ax_executor/`、`kronos_screen/scripts/{capture_signals,forward_eval,paper_record,settle_book_a,settle_book_t,decompose_pnl,quality_governor}.py`、`scripts/{book_b_live_morning,book_b_live_intraday,live_monitor,research_mode_switch_replay}.py`
+**关联实现**：`src/xiaocao/live/{safety,capital_keychain,foundersc_native_ax,foundersc_native_broker,trading_execution,book_b_live_lifecycle,book_b_live_intraday}.py`、`src/xiaocao/live/intelligence_policy.py`、`src/xiaocao/kol/{morning_snapshot,intraday_morning_input,intraday_morning_observation}.py`、`src/xiaocao/strategy/{mode_switch,trend_rules,kol_reference}.py`、`native/foundersc_ax_executor/`、`kronos_screen/scripts/{capture_signals,forward_eval,paper_record,settle_book_a,settle_book_t,decompose_pnl,quality_governor}.py`、`scripts/{book_b_live_morning,book_b_live_intraday,live_monitor,research_mode_switch_replay}.py`
 **回归测试**：`tests/test_operating_contract.py`
 **借鉴**：QuantDinger `docs/SIGNAL_EXECUTION_STANDARD_CN.md`（契约 SSOT 结构）+ `docs/agent/MCP_SETUP.md`（paper-only 默认 / 双钥匙 live gate）
 
@@ -423,6 +423,18 @@ KOL 断言、候选假设或报告升级为策略真值，也不替代永久参�
   绑定具体 decision hash，不能复制准备审核。关注与比较只能进入既有 typed preferences，
   等待需给出重评条件，退出只能进入既有可卖 lot 的受限退出。冻结池外机会须独立计划，
   本接口不扩大 COLD/UNKNOWN、候选集合或买卖权限。
+- 2026-12-15 用户批准把小草早盘实时观点接入既有盘中检查节点，用于重新观察 APP 与
+  Paper 各自的持仓、风险和未执行计划。开盘节点必须先让两个保护分支分别达到终态或
+  精确未决回读，之后才可用当日、live、未过期且校验通过的五分钟快照调用私有
+  `authority=0` 模型观察；precheck、closing 及保护完成前禁止该工作。输入必须绑定当时
+  两账各自检查点，不得混账；Paper 由原保护生产者在完成后绑定决策行、风险收据、
+  Automation/Thread/phase，并由本轮 stdout 的精确收据路径/hash 显式传入；APP 必须显式
+  传入本轮不可变 archive 路径、run ID 与文件 hash，且运行时刻不得早于 Paper 完成时刻，
+  两者身份完全一致。禁止扫描或回退到五分钟内的 latest/上一轮文件。缺失、过期、
+  replay、冲突或检查点不完整时保持原确定性
+  降级。观察不得发布正式 KOL policy、下单、改账、重置计划、延长快照寿命、阻塞保护、
+  触发通知或取得后续执行权。稀疏节点只有在快照到期前还存在原本合法的后续消费者时
+  才可进入既有正式语义复核；否则只留同样无权限的观察证据，不能把已过期观点复活。
 - 普通买入仍须原 ★E/ACTIVE-PROVISIONAL；上述小草显式模式跟随是唯一例外，
   只生成带原状态、来源 report、decision hash 的消费派生行，不改写 freeze。
   两者都继续受板块/整手/资金、行情新鲜度、涨跌停可成交性及所有交易安全门。
@@ -1003,6 +1015,7 @@ no-KOL三项纸盘挑战，共同风险与B退出，仅前向独立账本。原�
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| 4.66 | 2026-12-15 | 用户批准在 APP/Paper 保护完成后，以当日五分钟 live 快照做私有 authority=0 盘中观察；两账检查点、到期和合法后续消费者均 fail-closed，不新增政策、计划、交易、账本或通知权限。 |
 | 4.65 | 2026-12-07 | 用户明确KOL五项决策价值及分析者风险预算归属；新增可独立复核的analyst_judgment，按实际效果约束未解条件，保留旧模板、来源/请求、候选/资金及执行门。 |
 | 4.64 | 2026-11-13 | 早间KOL提前06:30执行已发布来源准备，来源采集保留07:30；实际5分钟派发、30分钟综合与15分钟独立审核受原09:20约束。新增原进程阶段证据、源变更检查点、故障隔离及精确worker终态，保留晚间/旧请求/交易门与单写者。 |
 | 4.63 | 2026-11-13 | 修复早晚来源准备被长采集串行拖迟；派发前验证次晨有效期，新条件优先v2在不延长原截止下接受有效迟到准备，完整语义相同的审计漂移不重复综合。Paper shadow移出业务依赖，零候选免价格等待；业务、支持、研究与会计证明分开。 |

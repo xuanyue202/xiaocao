@@ -19,7 +19,8 @@ before this gate. Why: an ineligible tick cannot acquire semantic/writer work.
   read. Use original poll's paper_checkpoint_path/checkpoint_coverage if present;
   that independently claimed Paper checkpoint must not run again. APP fenced,
   no KOL tick claim/ACK/semantic/research. Missing owner is explicit, not takeover.
-- run: retain exact token/fingerprints; original paper monitor once then APP
+- run: retain exact token/fingerprints; original paper monitor once with
+  `--execute-sells --post-protection-phase sparse`, then APP
   --phase sparse once. Consume script-recorded old BUY/SELL deferrals for the
   owned-SELL checkpoint; retain current account/claim/lot/market
   gates and reconcile both actual branch receipts.
@@ -28,10 +29,31 @@ before this gate. Why: an ineligible tick cannot acquire semantic/writer work.
 
 Read [shared contract](../automation-context.md) and
 [kol-trading-judgment.md](../kol-trading-judgment.md) only on an owned run.
-need_semantic_review=false means no KOL work. If true, after protective monitors,
-follow the emitted semantic_support command once: `kol_trading_context.py shared
+`need_semantic_review=false` means no existing formal KOL source-review work. If
+true, after protective monitors, follow the emitted semantic_support command once: `kol_trading_context.py shared
 --summary`. It returns accepted source synthesis, full invalidation/delta and the
 reusable citation context, as described in [current review](../kol-current-review.md).
+Separately, when the same claim emits
+`morning_observation_required=true` and `morning_support.morning_input_command`,
+run that command first and only after both protective branches, passing the exact
+claim-bound snapshot fingerprint. Append the exact current Paper output's
+receipt path/hash and exact current APP archive path/run ID/computed file hash;
+never fall back to a latest file. The Paper producer receipt and APP receipt must
+bind the same verified Automation/Thread; otherwise this branch degrades. This
+wakeup alone does not run
+`kol_trading_context.py` or enter formal semantic review. Read the
+resulting private input as an additional full-replacement authority-zero source;
+its APP and Paper checkpoint sections remain separate. A changed, expired,
+missing, replay or conflicted boundary is deferred with no effect. Any formal
+decision still requires the existing independent review and runtime-specific
+publication, cannot outlive the snapshot, cannot reset an unexecuted plan and is
+first consumable only by a later legal checkpoint; never rerun the current
+monitor after publication. Every fresh ready input records the current-node
+authority-zero observation. The input computes the separate formal boundary:
+when `instructions.observation_only=true` or `formal_review_eligible=false`, keep
+only that observation and do not publish a policy. The observation template
+envelope contains the full bound input; fill only its
+`assessment_template`, including the actual model and current Thread identifiers.
 Reuse unchanged source reasoning and exact body cache; independently judge only
 current runtime facts and all delta. New citations recover their exact report
 context before final verification/publication. If shared support is unavailable,

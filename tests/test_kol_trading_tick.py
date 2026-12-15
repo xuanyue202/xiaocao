@@ -127,6 +127,44 @@ def test_raw_prepared_and_test_registry_never_trigger_semantic_work(tmp_path):
     assert result["regular_monitor"] and not result["need_semantic_review"]
 
 
+def test_new_live_morning_snapshot_wakes_observer_without_formal_review(tmp_path, monkeypatch):
+    snapshots = [{"schema_version": "xiaocao-morning-decision-input.v1", "authority": 0,
+                  "status": "available", "mode": "live", "day": "2026-09-07",
+                  "session": "s", "revision": 1, "observed_at": NOW.isoformat(),
+                  "expires_at": (NOW + timedelta(hours=1)).isoformat(), "through_sec": 120,
+                  "views": [], "source": {"content_sha256": "a" * 64,
+                  "source_sha256": "b" * 64}, "gaps": [], "conflicts": [],
+                  "read_at": NOW.isoformat()}]
+    monkeypatch.setattr(tick, "read_current_live", lambda *a, **k: dict(snapshots[0]))
+    claim = tick.poll(tmp_path, now=NOW)
+    assert claim["need_semantic_review"] is False
+    assert claim["morning_observation_required"] is True
+    assert claim["morning_snapshot_status"] == "available"
+    assert claim["morning_support"]["morning_input_command"][-1] == claim["morning_snapshot_fingerprint"]
+    assert "semantic_support" not in claim
+    finish(tmp_path, claim)
+    unchanged = tick.poll(tmp_path, now=NOW + timedelta(minutes=30))
+    assert unchanged["need_semantic_review"] is False
+
+
+def test_snapshot_arriving_during_claim_waits_for_next_sparse_slot(tmp_path, monkeypatch):
+    snapshot = {"schema_version": "xiaocao-morning-decision-input.v1", "authority": 0,
+                "status": "missing", "mode": "live", "day": "2026-09-07",
+                "views": [], "gaps": ["NO_CURRENT_LIVE_SNAPSHOT"], "conflicts": []}
+    monkeypatch.setattr(tick, "read_current_live", lambda *a, **k: dict(snapshot))
+    first = tick.poll(tmp_path, now=NOW)
+    snapshot.update(status="available", session="s", revision=1,
+                    observed_at=NOW.isoformat(), expires_at=(NOW + timedelta(hours=1)).isoformat(),
+                    through_sec=120, source={"content_sha256": "a" * 64, "source_sha256": "b" * 64},
+                    gaps=[])
+    running = tick.poll(tmp_path, now=NOW + timedelta(minutes=30))
+    assert running["reason"] == "RUNNING_CLAIM" and running["token"] == first["token"]
+    finish(tmp_path, first)
+    second = tick.poll(tmp_path, now=NOW + timedelta(minutes=30))
+    assert second["need_semantic_review"] is False
+    assert second["morning_observation_required"] is True
+
+
 @pytest.mark.parametrize("outcome", ["completed", "degraded"])
 def test_publication_cursor_advances_only_on_matching_terminal_ack(tmp_path, outcome):
     publication(tmp_path)

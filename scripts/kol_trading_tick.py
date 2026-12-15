@@ -42,6 +42,10 @@ from zoneinfo import ZoneInfo
 
 from xiaocao.kol.publication import PublicationLedger
 from xiaocao.kol.trading_context import PRODUCTION_LEDGER_PATHS
+from xiaocao.kol.morning_snapshot import (
+    decision_input_fingerprint,
+    read_current_live,
+)
 from xiaocao.live import kol_policy
 from xiaocao.live.book_b_live_lifecycle import _validate_ownership_chain, open_execution_plan_ids
 from xiaocao.live.book_b_live_morning import read_durable_live_plan_intent
@@ -148,6 +152,8 @@ def _state(root: Path, directory: Path) -> dict:
     if not path.exists():
         return {"schema_version": 1, "root": str(root), "claim": None, "last_ack": None,
                 "cursor": {"fingerprint": _digest([]), "decision_fingerprint": _digest([]),
+                           "morning_snapshot_fingerprint": _digest([]),
+                           "morning_snapshot_status": "unseen",
                            "slot": None, "expired": []}}
     value = _json(path)
     claimed = value.pop("state_sha256", None)
@@ -347,13 +353,35 @@ def poll(root: Path = ROOT, *, now: datetime | None = None,
                 return owner
             fingerprint = publication_fingerprint(root, current)
             decision_fingerprint, stale = _decision_inputs(root, current)
+            morning_snapshot = read_current_live(
+                local.date().isoformat(), as_of=current
+            )
+            morning_fingerprint = decision_input_fingerprint(morning_snapshot)
+            previous_morning_fingerprint = cursor.get(
+                "morning_snapshot_fingerprint", _digest([])
+            )
+            previous_morning_status = cursor.get("morning_snapshot_status", "unseen")
+            morning_changed = morning_fingerprint != previous_morning_fingerprint
             expired = sorted(set(stale) - set(cursor["expired"]))
             decision_changed = decision_fingerprint != cursor.get("decision_fingerprint", _digest([]))
             regular = True
+            # A newly available full replacement wakes semantic review.  Once
+            # one has been consumed, its later expiry/conflict also wakes the
+            # fallback review; an initial ordinary "missing" state does not.
+            morning_semantic = morning_changed and (
+                morning_snapshot.get("status") == "available"
+                or previous_morning_status == "available"
+            )
             semantic = fingerprint != cursor["fingerprint"] or bool(expired)
             claim = {"root": str(root), "nonce": uuid.uuid4().hex, "claimed_at": current.isoformat(),
                      "cadence_slot": slot, "fingerprint": fingerprint, "expired": expired,
                      "decision_fingerprint": decision_fingerprint, "decision_changed": decision_changed,
+                     "morning_snapshot_fingerprint": morning_fingerprint,
+                     "morning_snapshot_status": morning_snapshot.get("status"),
+                     "morning_snapshot_content_sha256":
+                         (morning_snapshot.get("source") or {}).get("content_sha256"),
+                     "morning_snapshot_changed": morning_changed,
+                     "morning_observation_required": morning_semantic,
                      "need_semantic_review": semantic, "regular_monitor": regular,
                      "deferred_reconcile_plan_ids": (owner or {}).get("deferred_reconcile_plan_ids", []),
                      "owner_thread_id": owner_thread_id.strip() if owner_thread_id else None}
@@ -362,12 +390,26 @@ def poll(root: Path = ROOT, *, now: datetime | None = None,
             _save(directory, state)
             result = _result("run", "CLAIMED", **{key: claim[key] for key in (
                 "token", "cadence_slot", "fingerprint", "decision_fingerprint", "decision_changed",
+                "morning_snapshot_fingerprint", "morning_snapshot_status",
+                "morning_snapshot_content_sha256", "morning_snapshot_changed",
+                "morning_observation_required",
                 "need_semantic_review", "regular_monitor", "owner_thread_id", "deferred_reconcile_plan_ids")})
             if semantic:
                 result['semantic_support'] = {
                     'after': 'original protective paper and APP checkpoints',
                     'command': ['scripts/kol_trading_context.py', 'shared', '--summary', '--root', str(root)],
                     'scope': 'reuse accepted source reasoning; review complete delta and current facts',
+                    'authority': 0}
+            if morning_semantic:
+                result['morning_support'] = {
+                    'after': 'original protective paper and APP checkpoints',
+                    'morning_input_command': [
+                        'scripts/kol_intraday_morning_input.py', '--date', local.date().isoformat(),
+                        '--phase', 'sparse',
+                        '--expected-fingerprint', morning_fingerprint,
+                    ],
+                    'morning_snapshot_fingerprint': morning_fingerprint,
+                    'scope': 'private current-node observation; input decides whether a later formal consumer exists',
                     'authority': 0}
             return result
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -392,6 +434,8 @@ def _finish(root: Path, token: str, outcome: str, now: datetime | None,
                 raise TickError("EXACT_CLAIM_REQUIRED")
             state["cursor"] = {"fingerprint": claim["fingerprint"], "slot": claim["cadence_slot"],
                                "decision_fingerprint": claim.get("decision_fingerprint", state["cursor"].get("decision_fingerprint", _digest([]))),
+                               "morning_snapshot_fingerprint": claim.get("morning_snapshot_fingerprint", state["cursor"].get("morning_snapshot_fingerprint", _digest([]))),
+                               "morning_snapshot_status": claim.get("morning_snapshot_status", state["cursor"].get("morning_snapshot_status", "unseen")),
                                "expired": sorted(set(state["cursor"]["expired"]) | set(claim["expired"]))}
             state["last_ack"] = {"token": token, "outcome": outcome, "acknowledged_at": current.isoformat(),
                                  "claim": claim, "confirmation": confirmation}
