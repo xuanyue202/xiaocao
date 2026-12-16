@@ -105,13 +105,29 @@ def _read_record(path: Path, *, expected_mode: str) -> dict[str, Any]:
     if not isinstance(record, dict) or record.get("record_schema_version") != 1:
         raise MorningSnapshotError("MORNING_SNAPSHOT_RECORD_INVALID")
     message = record.get("message")
+    validate_snapshot_message(message, expected_mode=expected_mode)
+    ack = record.get("ack") or {}
+    receipt = ack.get("receipt") or {}
+    if (
+        ack.get("status") != "acked"
+        or receipt.get("content_sha256") != message["content_sha256"]
+        or receipt.get("message_id") != message["message_id"]
+        or receipt.get("mailbox_id") != message["mailbox_id"]
+    ):
+        raise MorningSnapshotError("MORNING_SNAPSHOT_ACK_UNPROVEN")
+    return record
+
+
+def validate_snapshot_message(message: Any, *, expected_mode: str) -> None:
+    """Validate the immutable wire content independently of receiver ACK state."""
     if not isinstance(message, dict):
         raise MorningSnapshotError("MORNING_SNAPSHOT_MESSAGE_INVALID")
     payload = message.get("payload")
     if (
         message.get("mailbox_id") != MAILBOX_BY_MODE[expected_mode]
         or message.get("message_type") != "xiaocao.morning.snapshot"
-        or message.get("schema_version") != 1
+        or type(message.get("schema_version")) is not int
+        or message["schema_version"] != 1
         or not isinstance(message.get("subject"), str)
         or not isinstance(message.get("correlation_id"), str)
         or not SAFE_ID_RE.fullmatch(message["correlation_id"])
@@ -155,16 +171,6 @@ def _read_record(path: Path, *, expected_mode: str) -> dict[str, Any]:
         for view in views
     ):
         raise MorningSnapshotError("MORNING_SNAPSHOT_VIEWS_INVALID")
-    ack = record.get("ack") or {}
-    receipt = ack.get("receipt") or {}
-    if (
-        ack.get("status") != "acked"
-        or receipt.get("content_sha256") != claimed
-        or receipt.get("message_id") != message["message_id"]
-        or receipt.get("mailbox_id") != message["mailbox_id"]
-    ):
-        raise MorningSnapshotError("MORNING_SNAPSHOT_ACK_UNPROVEN")
-    return record
 
 
 def _decision_input(record: dict[str, Any], path: Path, *, as_of: datetime) -> dict[str, Any]:

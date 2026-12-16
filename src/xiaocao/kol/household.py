@@ -159,6 +159,11 @@ class LiangHuiMcpClient:
             requests.RequestException,
         ) as exc:
             raise DecisionError("亮灰 MCP request failed") from exc
+        if method == "tools/call" and params.get("name") in {"get_mailbox_message", "send_mailbox_message"}:
+            from .morning_delivery import is_morning_mailbox, validate_rpc_response
+
+            if is_morning_mailbox(params["arguments"]):
+                validate_rpc_response(payload)
         if payload.get("error"):
             error = payload["error"]
             data = error.get("data") if isinstance(error, dict) else None
@@ -196,6 +201,11 @@ class LiangHuiMcpClient:
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
         """Public small-tool seam used by the durable publication ledger."""
+        if name == "send_mailbox_message":
+            from .morning_delivery import is_morning_mailbox, send_snapshot
+
+            if is_morning_mailbox(arguments):
+                return send_snapshot(self.call_tool_once, arguments)
         attempts = 5 if name in {"get_kol_write_status", "get_kol_record"} else 1
         for attempt in range(1, attempts + 1):
             try:
