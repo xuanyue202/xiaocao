@@ -97,7 +97,11 @@ def validate_scheduler_header(expected: str, *, date: str, codex_home: Path | No
         payload = row.get('payload') or {}
         if row.get('type') == 'session_meta':
             meta = payload
-        if row.get('type') == 'response_item' and payload.get('role') == 'user':
+        if row.get('type') != 'response_item':
+            continue
+        if payload.get('role') in ('system', 'developer'):
+            continue
+        if payload.get('role') == 'user':
             content = '\n'.join(item.get('text','') for item in payload.get('content',[]) if isinstance(item,dict))
             # Codex persists the injected AGENTS/environment prelude as user[0].
             # Skip that one structural item, never a human message or later copied header.
@@ -109,6 +113,14 @@ def validate_scheduler_header(expected: str, *, date: str, codex_home: Path | No
                 continue
             header = content
             break
+        # Desktop also injects model-authored schedules as an initial tool result.
+        # Never scan past agent work or another tool for a later copied schedule.
+        if (payload.get('type') == 'function_call_output'
+                and payload.get('namespace') == 'codex_app'
+                and payload.get('name') == 'automation_update'):
+            output = payload.get('output')
+            header = output if isinstance(output, str) else None
+        break
     if (not meta or meta.get('id') != thread or not header
             or re.search(r'^Automation ID:\s*'+re.escape(expected)+r'\s*$',header,re.M) is None):
         raise ValueError('INITIAL_SCHEDULER_ID_MISMATCH')

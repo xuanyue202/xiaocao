@@ -82,3 +82,72 @@ def test_matching_old_header_cannot_claim_a_past_day_now(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match='INITIAL_SCHEDULER_DATE_MISMATCH'):
         validate_scheduler_header('xiaocao-intraday-monitor-05',date='2026-09-07',
             now=datetime.fromisoformat('2026-09-08T10:25:00+08:00'))
+
+
+def scheduler_output_fixture(root, monkeypatch, *, preceding=None, **payload_changes):
+    import json
+
+    path = header_fixture(root, monkeypatch)
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    header = rows[1]["payload"]["content"][0]["text"]
+    payload = {
+        "type": "function_call_output",
+        "name": "automation_update",
+        "namespace": "codex_app",
+        "output": header,
+    }
+    payload.update(payload_changes)
+    rows[1:] = [*(preceding or []), {"type": "response_item", "payload": payload}]
+    path.write_text("\n".join(json.dumps(row) for row in rows))
+    return header
+
+
+def test_initial_scheduler_tool_record_proves_exact_header(tmp_path, monkeypatch):
+    import hashlib
+    from xiaocao.automation_run import validate_scheduler_header
+
+    prelude = {"type": "response_item", "payload": {"role": "user", "content": [{
+        "text": "# AGENTS.md instructions for /repo\n<INSTRUCTIONS>rules</INSTRUCTIONS>"
+                "\n<environment_context>env</environment_context>"}]}}
+    header = scheduler_output_fixture(tmp_path, monkeypatch, preceding=[prelude])
+    result = validate_scheduler_header(
+        "xiaocao-intraday-monitor-05", date="2026-09-07",
+        now=datetime.fromisoformat("2026-09-07T10:25:00+08:00"),
+    )
+    assert result["thread_id"] == "fixture-thread"
+    assert result["header_sha256"] == hashlib.sha256(header.encode()).hexdigest()
+
+
+@pytest.mark.parametrize("changes", [
+    {"name": "other_tool"}, {"namespace": "other_app"},
+    {"type": "function_call"}, {"output": None},
+    {"output": "Automation: foreign\nAutomation ID: foreign"},
+])
+def test_non_scheduler_tool_record_cannot_prove_identity(tmp_path, monkeypatch, changes):
+    from xiaocao.automation_run import validate_scheduler_header
+
+    scheduler_output_fixture(tmp_path, monkeypatch, **changes)
+    with pytest.raises(ValueError, match="INITIAL_SCHEDULER_ID_MISMATCH"):
+        validate_scheduler_header(
+            "xiaocao-intraday-monitor-05", date="2026-09-07",
+            now=datetime.fromisoformat("2026-09-07T10:25:00+08:00"),
+        )
+
+
+@pytest.mark.parametrize("preceding", [
+    {"role": "user", "content": [{"text": "Please inspect this automation"}]},
+    {"role": "assistant", "type": "message", "content": []},
+    {"type": "function_call", "name": "automation_update", "namespace": "codex_app"},
+    {"type": "function_call_output", "name": "other_tool", "output": "unrelated"},
+])
+def test_later_scheduler_tool_record_cannot_rebind_owner(tmp_path, monkeypatch, preceding):
+    from xiaocao.automation_run import validate_scheduler_header
+
+    scheduler_output_fixture(
+        tmp_path, monkeypatch, preceding=[{"type": "response_item", "payload": preceding}],
+    )
+    with pytest.raises(ValueError, match="INITIAL_SCHEDULER_ID_MISMATCH"):
+        validate_scheduler_header(
+            "xiaocao-intraday-monitor-05", date="2026-09-07",
+            now=datetime.fromisoformat("2026-09-07T10:25:00+08:00"),
+        )
