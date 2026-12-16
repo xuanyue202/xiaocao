@@ -4,8 +4,8 @@ from __future__ import annotations
 import copy
 import json
 import re
-import time
 from datetime import datetime, timedelta
+from time import monotonic, sleep
 from typing import Any, Callable
 
 import requests
@@ -75,8 +75,11 @@ def _transient(error: DecisionError) -> bool:
     cause = error.__cause__
     if isinstance(cause, requests.HTTPError) and cause.response is not None:
         return cause.response.status_code in (408, 429, 500, 502, 503, 504)
-    return isinstance(cause, (requests.Timeout, requests.ConnectionError, TimeoutError,
-                              ConnectionError, json.JSONDecodeError, requests.exceptions.JSONDecodeError))
+    return isinstance(cause, (
+        requests.Timeout, requests.ConnectionError, TimeoutError, ConnectionError,
+        requests.exceptions.ChunkedEncodingError, requests.exceptions.ContentDecodingError,
+        json.JSONDecodeError, requests.exceptions.JSONDecodeError,
+    ))
 
 
 def send_snapshot(call_once: Callable[..., Any], arguments: dict) -> dict:
@@ -91,21 +94,19 @@ def send_snapshot(call_once: Callable[..., Any], arguments: dict) -> dict:
     if mode is None:
         raise DecisionError("MORNING_SEND_MAILBOX_INVALID")
     try:
-        validate_snapshot_message(original, expected_mode=mode)
+        observed, expires = validate_snapshot_message(original, expected_mode=mode)
     except MorningSnapshotError as exc:
         raise DecisionError("MORNING_SEND_INVALID") from exc
     if set(original) != set(HASH_FIELDS) | {"content_sha256"}:
         raise DecisionError("MORNING_SEND_FIELDS_INVALID")
     payload = original["payload"]
-    observed = datetime.fromisoformat(payload["observed_at"].replace("Z", "+00:00"))
-    expires = datetime.fromisoformat(payload["expires_at"].replace("Z", "+00:00"))
     if mode == "live" and expires - observed > timedelta(minutes=5):
         raise DecisionError("MORNING_SEND_TTL_INVALID")
     identity = {k: original[k] for k in ("mailbox_id", "message_id")}
-    deadline = time.monotonic() + 12
+    deadline = monotonic() + 12
 
     def invoke(operation: str, args: dict) -> Any:
-        remaining = deadline - time.monotonic()
+        remaining = deadline - monotonic()
         if operation == SEND:
             now = _now()
             if now < observed or (mode == "live" and now.date().isoformat() != payload["day"]):
@@ -133,7 +134,7 @@ def send_snapshot(call_once: Callable[..., Any], arguments: dict) -> dict:
                 raise
             if attempt:
                 raise DecisionError("MORNING_SEND_NOT_FOUND_AFTER_RETRY") from exc
-            time.sleep(0.25)
+            sleep(0.25)
         else:
             return _readback(found, original)
     raise AssertionError("unreachable")

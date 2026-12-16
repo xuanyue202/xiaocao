@@ -19,9 +19,15 @@ NOW = datetime.fromisoformat("2026-12-15T09:25:00+08:00")
 
 
 @pytest.fixture
-def message(tmp_path, monkeypatch):
+def waits(monkeypatch):
+    delays = []
+    monkeypatch.setattr(morning_delivery, "sleep", delays.append)
+    return delays
+
+
+@pytest.fixture
+def message(tmp_path, monkeypatch, waits):
     monkeypatch.setattr(morning_delivery, "_now", lambda: NOW)
-    monkeypatch.setattr(morning_delivery.time, "sleep", lambda _: None)
     path = _write(tmp_path, mode="live", observed=NOW,
                   expires=NOW + timedelta(seconds=300))
     return json.loads(path.read_text())["message"]
@@ -60,7 +66,7 @@ SEND = "send_mailbox_message"
 GET = "get_mailbox_message"
 
 
-def test_first_send_lost_before_creation_recovers_same_envelope(message):
+def test_first_send_lost_before_creation_recovers_same_envelope(message, waits):
     calls = []
     client = _client([requests.Timeout(), "NOT_FOUND", _receipt(message)], calls)
     result = client.call_tool(SEND, message)
@@ -68,29 +74,34 @@ def test_first_send_lost_before_creation_recovers_same_envelope(message):
     assert [name for name, _, _ in calls] == [SEND, GET, SEND]
     assert calls[0][1] == calls[2][1] == message
     assert calls[1][1] == {k: message[k] for k in ("mailbox_id", "message_id")}
-    assert sum(t for _, _, t in calls) <= 15
+    assert all(0 < timeout <= 3 for _, _, timeout in calls)
+    assert waits == [0.25]
 
 
-def test_response_lost_after_creation_does_not_send_twice(message):
+def test_response_lost_after_creation_does_not_send_twice(message, waits):
     calls = []
     client = _client([requests.ConnectionError(), _stored(message)], calls)
     result = client.call_tool(SEND, message)
     assert result["outcome"] == "already_present"
     assert result["receipt"] == _receipt(message)["receipt"]
     assert [c[0] for c in calls] == [SEND, GET]
+    assert not waits
 
 
 @pytest.mark.parametrize("step", [
     "CONFLICT", "AUTHENTICATION_REQUIRED", "UPSTREAM_ERROR", requests.Timeout(),
     {"status": "NOT_FOUND"}, {"message": None},
-    _Response({"id": 2, "jsonrpc": "2.0", "error": {"code": -32004, "data": {"code": "NOT_FOUND"}}}),
-    _Response({"id": 1, "jsonrpc": "2.0", "error": {"code": -32009, "data": {"code": "NOT_FOUND"}}}),
+    _Response({"id": 2, "jsonrpc": "2.0", "error": {
+        "code": -32004, "message": "absent", "data": {"code": "NOT_FOUND"}}}),
+    _Response({"id": 1, "jsonrpc": "2.0", "error": {
+        "code": -32009, "message": "absent", "data": {"code": "NOT_FOUND"}}}),
 ])
-def test_unknown_readback_never_grants_retry(message, step):
+def test_unknown_readback_never_grants_retry(message, step, waits):
     calls = []
     with pytest.raises(DecisionError):
         _client([requests.Timeout(), step], calls).call_tool(SEND, message)
     assert [c[0] for c in calls] == [SEND, GET]
+    assert not waits
 
 
 @pytest.mark.parametrize("field", ["message_id", "mailbox_id", "content_sha256", "subject", "created_at"])
@@ -136,7 +147,7 @@ def test_live_cannot_extend_five_minute_limit(message):
 def test_transport_budget_checked_again_before_retry(message, monkeypatch):
     calls = []
     clocks = iter([0, 0, 1, 13])
-    monkeypatch.setattr(morning_delivery.time, "monotonic", lambda: next(clocks))
+    monkeypatch.setattr(morning_delivery, "monotonic", lambda: next(clocks))
     with pytest.raises(DecisionError, match="BUDGET_EXPIRED"):
         _client([requests.Timeout(), "NOT_FOUND"], calls).call_tool(SEND, message)
     assert [c[0] for c in calls] == [SEND, GET]
@@ -193,3 +204,41 @@ def test_application_conflict_and_bad_receipt_do_not_retry(message):
         with pytest.raises(DecisionError):
             _client([step], calls).call_tool(SEND, message)
         assert len(calls) == 1
+
+
+@pytest.mark.parametrize("status", [307, 308])
+@pytest.mark.parametrize("redirect_operation", [SEND, GET])
+def test_redirect_cannot_replay_post_or_establish_absence(message, status, redirect_operation):
+    calls = []
+
+    class Redirect(requests.adapters.BaseAdapter):
+        def send(self, request, **kwargs):
+            operation = json.loads(request.body)["params"]["name"]
+            calls.append((operation, request.url))
+            if operation != redirect_operation:
+                raise requests.Timeout()
+            response = requests.Response()
+            response.request = request
+            response.url = request.url
+            response.status_code = status
+            response.headers["Location"] = "https://example.test/repeated"
+            response._content = b"{}"
+            return response
+
+    url = "https://example.test/mcp"
+    client = LiangHuiMcpClient(url, {})
+    client.session.mount("https://", Redirect())
+    with pytest.raises(DecisionError):
+        client.call_tool(SEND, message)
+    expected = [(SEND, url)] + ([(GET, url)] if redirect_operation == GET else [])
+    assert calls == expected
+
+
+@pytest.mark.parametrize("created", [True, False])
+def test_body_interrupted_reconciles_before_retry(message, created):
+    calls = []
+    steps = [requests.exceptions.ChunkedEncodingError()]
+    steps.extend([_stored(message)] if created else ["NOT_FOUND", _receipt(message)])
+    result = _client(steps, calls).call_tool(SEND, message)
+    assert result["outcome"] == ("already_present" if created else "created")
+    assert [c[0] for c in calls] == ([SEND, GET] if created else [SEND, GET, SEND])

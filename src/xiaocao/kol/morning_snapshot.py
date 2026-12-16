@@ -118,7 +118,7 @@ def _read_record(path: Path, *, expected_mode: str) -> dict[str, Any]:
     return record
 
 
-def validate_snapshot_message(message: Any, *, expected_mode: str) -> None:
+def validate_snapshot_message(message: Any, *, expected_mode: str) -> tuple[datetime, datetime]:
     """Validate the immutable wire content independently of receiver ACK state."""
     if not isinstance(message, dict):
         raise MorningSnapshotError("MORNING_SNAPSHOT_MESSAGE_INVALID")
@@ -171,6 +171,7 @@ def validate_snapshot_message(message: Any, *, expected_mode: str) -> None:
         for view in views
     ):
         raise MorningSnapshotError("MORNING_SNAPSHOT_VIEWS_INVALID")
+    return observed, expires
 
 
 def _decision_input(record: dict[str, Any], path: Path, *, as_of: datetime) -> dict[str, Any]:

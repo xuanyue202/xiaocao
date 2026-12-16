@@ -129,6 +129,11 @@ class LiangHuiMcpClient:
         return cls(url, headers)
 
     def _rpc(self, method: str, params: dict[str, Any], *, timeout_seconds: float = 30) -> Any:
+        morning = False
+        if method == "tools/call" and params.get("name") in {"get_mailbox_message", "send_mailbox_message"}:
+            from .morning_delivery import is_morning_mailbox, validate_rpc_response
+
+            morning = is_morning_mailbox(params["arguments"])
         body = json.dumps(
             {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
             ensure_ascii=False,
@@ -140,7 +145,10 @@ class LiangHuiMcpClient:
                     data=body,
                     headers={"Content-Type": "application/json", **self.headers},
                     timeout=timeout_seconds,
+                    **({"allow_redirects": False} if morning else {}),
                 )
+                if morning and 300 <= response.status_code < 400:
+                    raise requests.HTTPError("MORNING_MAILBOX_REDIRECT", response=response)
                 response.raise_for_status()
                 payload = response.json()
             else:
@@ -159,11 +167,8 @@ class LiangHuiMcpClient:
             requests.RequestException,
         ) as exc:
             raise DecisionError("亮灰 MCP request failed") from exc
-        if method == "tools/call" and params.get("name") in {"get_mailbox_message", "send_mailbox_message"}:
-            from .morning_delivery import is_morning_mailbox, validate_rpc_response
-
-            if is_morning_mailbox(params["arguments"]):
-                validate_rpc_response(payload)
+        if morning:
+            validate_rpc_response(payload)
         if payload.get("error"):
             error = payload["error"]
             data = error.get("data") if isinstance(error, dict) else None
